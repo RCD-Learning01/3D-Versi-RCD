@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Open World + Rubik 3D Simulator</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="webgl-canvas"></canvas>
+
+    <!-- Minimal non-intrusive HUD -->
+    <div id="hud">
+      <!-- Crosshair -->
+      <div id="crosshair" class="crosshair"></div>
+
+      <!-- Contextual interaction prompt -->
+      <div id="prompt" class="prompt hidden"></div>
+
+      <!-- Top-left mini status badge (tiny, non-blocking) -->
+      <div id="mode-badge" class="mode-badge">
+        <span id="mode-text">Klik layar untuk berjalan (WASD)</span>
+      </div>
+
+      <!-- Top-right Mini-Map -->
+      <div id="minimap-container" class="minimap-container">
+        <canvas id="minimap-canvas" width="160" height="160"></canvas>
+        <div class="minimap-label">MINI MAP</div>
+      </div>
+
+      <!-- Bottom-left subtle control legend -->
+      <div id="controls-bar" class="controls-bar"></div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
