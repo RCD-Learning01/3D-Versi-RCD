@@ -21,8 +21,21 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x9bd0f5);
-scene.fog = new THREE.Fog(0x9bd0f5, 36, 95);
+//scene.background = new THREE.Color(0x9bd0f5);
+//scene.fog = new THREE.Fog(0x9bd0f5, 36, 95);
+
+// ADD SKY BOX IN THIS PARTICULAR BLOCK
+const cubeLoader = new THREE.CubeTextureLoader();
+const skyTexture = cubeLoader.load([
+      '../assets/skyTexture/px.png', '../assets/skyTexture/nx.png',
+      '../assets/skyTexture/py.png', '../assets/skyTexture/ny.png',
+      '../assets/skyTexture/pz.png', '../assets/skyTexture/nz.png',
+]);
+scene.background = skyTexture;
+scene.environment = skyTexture;
+
+// AFTER THAT, ADD THE FOG, after the bekgrond, if before, the fog is ketutupan
+scene.fog = new THREE.Fog(0x9bd0f5,36,95);
 
 const camera = new THREE.PerspectiveCamera(
   68,
