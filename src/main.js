@@ -24,6 +24,7 @@ const scene = new THREE.Scene();
 //scene.background = new THREE.Color(0x9bd0f5);
 //scene.fog = new THREE.Fog(0x9bd0f5, 36, 95);
 
+// USER - 2472008
 // ADD SKY BOX IN THIS PARTICULAR BLOCK
 const cubeLoader = new THREE.CubeTextureLoader();
 const skyTexture = cubeLoader.load([
@@ -37,6 +38,7 @@ scene.environment = skyTexture;
 // AFTER THAT, ADD THE FOG, after the bekgrond, if before, the fog is ketutupan
 scene.fog = new THREE.Fog(0x9bd0f5,36,95);
 
+// AI GEN
 const camera = new THREE.PerspectiveCamera(
   68,
   window.innerWidth / window.innerHeight,
