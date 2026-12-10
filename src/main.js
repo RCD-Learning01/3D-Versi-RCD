@@ -36,6 +36,8 @@ import { MiniMap } from './world/MiniMap.js';
 import { HPVictusLaptop } from './entities/HPVictusLaptop.js';
 import { RubiksCube } from './entities/RubiksCube.js';
 import { HudOverlay } from './ui/HudOverlay.js';
+/* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
+import { OpeningIntro } from './ui/OpeningIntro.js';
 
 // --- Scene, Camera, Renderer ---
 const canvas = document.getElementById('webgl-canvas');
@@ -45,7 +47,8 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+/* AIMOD - lampu di dalam ruangan rumah eksposurenya diperbaiki */
+renderer.toneMappingExposure = 0.88;
 
 const scene = new THREE.Scene();
 //scene.background = new THREE.Color(0x9bd0f5);
@@ -76,10 +79,12 @@ const eyeHeight = 1.66;
 camera.position.set(0, eyeHeight, 1.6);
 
 // --- Global Lighting ---
-const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x64748b, 0.7);
+/* AIMOD - lampu di dalam ruangan rumah eksposurenya diperbaiki */
+const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x64748b, 0.55);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.35);
+/* AIMOD - lampu di dalam ruangan rumah eksposurenya diperbaiki */
+const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.15);
 sunLight.position.set(18, 28, 20);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
@@ -122,6 +127,11 @@ const rubik = new RubiksCube(
 // --- Controls & Player State ---
 const controls = new PointerLockControls(camera, document.body);
 camera.lookAt(0, 1.05, -2.1);
+
+/* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
+const openingIntro = new OpeningIntro(() => {
+  if (!rubikPlayMode) controls.lock();
+});
 
 const keys = new Set();
 let isSitting = false;
@@ -249,6 +259,9 @@ window.addEventListener('resize', () => {
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('keydown', (e) => {
+  /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
+  if (openingIntro.isActive) return;
+
   if (e.code === 'Tab') {
     e.preventDefault();
     if (rubik.holdState === 'HELD') {
@@ -263,6 +276,9 @@ window.addEventListener('keydown', (e) => {
   }
 
   keys.add(e.code);
+
+  /* AIFIX - perbaiki agar pintu buka dan tutupnya jangan di hold */
+  if (e.repeat) return;
 
   if (e.code === 'Space' && isSitting) {
     standUpFromSofa();
@@ -295,10 +311,6 @@ window.addEventListener('keydown', (e) => {
     }
   }
 
-  if (e.code === 'KeyF' && rubik.holdState === 'HELD') {
-    placeHeldRubik();
-  }
-
   if ((e.code === 'KeyG' || e.code === 'KeyQ') && rubik.holdState === 'HELD') {
     throwHeldRubik();
   }
@@ -307,18 +319,14 @@ window.addEventListener('keydown', (e) => {
     const seq = rubik.scramble(18);
     laptop.setScramble(seq);
   }
-
-  if (e.code === 'KeyR') {
-    rubik.resetSolved();
-    laptop.resetToIdle();
-  }
 });
 
 // Clean separate keyboard handler for Rubik notation vs Reset so nothing conflicts
 window.addEventListener('keydown', (e) => {
-  if (e.repeat) return;
+  if (openingIntro.isActive || e.repeat) return;
 
-  if (e.code === 'Backspace') {
+  /* AIMOD - ganti keybind notasi rubiknya buat gesernya jadi pakai keyboard dengan huruf => RLFBUD */
+  if (e.code === 'Backspace' || e.code === 'KeyC') {
     rubik.resetSolved();
     laptop.resetToIdle();
     return;
@@ -326,13 +334,14 @@ window.addEventListener('keydown', (e) => {
 
   if (rubik.holdState === 'HELD') {
     const prime = e.shiftKey ? "'" : '';
+    /* AIMOD - ganti keybind notasi rubiknya buat gesernya jadi pakai keyboard dengan huruf => RLFBUD */
     const map = {
-      KeyU: 'U',
-      KeyI: 'D',
+      KeyR: 'R',
       KeyL: 'L',
-      KeyJ: 'R',
-      KeyK: 'F',
-      KeyO: 'B',
+      KeyF: 'F',
+      KeyB: 'B',
+      KeyU: 'U',
+      KeyD: 'D',
     };
     if (map[e.code]) {
       rubik.enqueueNotation(map[e.code] + prime);
@@ -345,6 +354,9 @@ window.addEventListener('keyup', (e) => {
 });
 
 canvas.addEventListener('mousedown', (e) => {
+  /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
+  if (openingIntro.isActive) return;
+
   mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
   mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
@@ -449,7 +461,8 @@ const moveForwardVec = new THREE.Vector3();
 const moveRightVec = new THREE.Vector3();
 
 function updatePlayerMovement(dt) {
-  if (isSitting) return;
+  /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
+  if (isSitting || openingIntro.isActive) return;
 
   const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 6.2 : 3.8;
 
@@ -460,10 +473,12 @@ function updatePlayerMovement(dt) {
   moveRightVec.crossVectors(moveForwardVec, new THREE.Vector3(0, 1, 0)).normalize();
 
   const move = new THREE.Vector3();
-  if (keys.has('KeyW') || keys.has('ArrowUp')) move.add(moveForwardVec);
-  if (keys.has('KeyS') || keys.has('ArrowDown')) move.sub(moveForwardVec);
-  if (keys.has('KeyD') || keys.has('ArrowRight')) move.add(moveRightVec);
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) move.sub(moveRightVec);
+  /* AIMOD - ganti keybind notasi rubiknya buat gesernya jadi pakai keyboard dengan huruf => RLFBUD */
+  const allowWASD = !(rubikPlayMode && rubik.holdState === 'HELD');
+  if ((allowWASD && keys.has('KeyW')) || keys.has('ArrowUp')) move.add(moveForwardVec);
+  if ((allowWASD && keys.has('KeyS')) || keys.has('ArrowDown')) move.sub(moveForwardVec);
+  if ((allowWASD && keys.has('KeyD')) || keys.has('ArrowRight')) move.add(moveRightVec);
+  if ((allowWASD && keys.has('KeyA')) || keys.has('ArrowLeft')) move.sub(moveRightVec);
 
   if (move.lengthSq() > 0) {
     move.normalize().multiplyScalar(speed * dt);
@@ -496,11 +511,13 @@ function updateHUD() {
     hud.setCrosshairVisible(false);
     hud.setPrompt('', false);
     hud.setModeBadge('Mode Main Rubik (Kursor Bebas) • Tekan Tab untuk Jalan');
+    /* AIMOD - ganti keybind notasi rubiknya buat gesernya jadi pakai keyboard dengan huruf => RLFBUD */
     hud.setControls([
       ['Drag Kiri', 'Putar Sisi'],
       ['Drag Kanan', 'Putar Kubus'],
-      ['U/I/L/J/K/O', 'Notasi (+Shift)'],
+      ['R L F B U D', 'Notasi (+Shift)'],
       ['X', 'Scramble'],
+      ['Backspace / C', 'Reset'],
       ['E', 'Letakkan'],
       ['G', 'Lempar'],
       ['Tab', 'Mode Jalan'],
@@ -526,7 +543,8 @@ function updateHUD() {
   if (hit) {
     const type = hit.object.userData.interactType;
     if (type === 'rubik' && rubik.holdState === 'WORLD') {
-      hud.setPrompt('Klik: Pegang & Mainkan Rubik', true);
+      /* AIMOD - lalu perbaiki teks buat klik object kan harus pakai keyboard huruf E kecuali mau diubah konsepnya pakai click */
+      hud.setPrompt('[Klik / E] Pegang & Mainkan Rubik', true);
     } else if (type && type !== 'rubik') {
       hud.setPrompt(house.getPromptForType(type), true);
     } else {
@@ -539,18 +557,19 @@ function updateHUD() {
   if (rubik.holdState === 'HELD') {
     hud.setControls([
       ['WASD', 'Jalan'],
-      ['Tab', 'Main Rubik (Drag)'],
+      ['Tab', 'Main Rubik (Drag & RLFBUD)'],
       ['E', 'Letakkan / Interaksi'],
       ['Klik Kanan / G', 'Lempar Rubik'],
       ['X', 'Scramble'],
     ]);
   } else {
+    /* AIMOD - lalu perbaiki teks buat klik object kan harus pakai keyboard huruf E kecuali mau diubah konsepnya pakai click */
     hud.setControls([
       ['WASD', 'Jalan'],
       ['Shift', 'Lari'],
       ['Space', 'Lompat'],
-      ['Klik Rubik', 'Ambil & Main'],
-      ['E', 'Interaksi (Pintu/Saklar/Sofa/Laptop)'],
+      ['Klik / E (Rubik)', 'Ambil & Main'],
+      ['E / Klik (Objek)', 'Interaksi (Pintu/Saklar/Sofa/Laptop)'],
     ]);
   }
 }

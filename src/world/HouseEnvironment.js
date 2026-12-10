@@ -245,11 +245,12 @@ export class HouseEnvironment {
       roughness: 0.4,
       metalness: 0.5,
     });
+    /* AIMOD - lampu di dalam ruangan rumah eksposurenya diperbaiki */
     this.lampBulbMat = new THREE.MeshStandardMaterial({
       color: 0xfffbeb,
-      emissive: 0xfef3c7,
-      emissiveIntensity: 1.8,
-      roughness: 0.2,
+      emissive: 0xffe4b5,
+      emissiveIntensity: 1.15,
+      roughness: 0.25,
     });
 
     const mount = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.08, 20), fixtureMat);
@@ -272,15 +273,16 @@ export class HouseEnvironment {
     bulb.position.set(0, 3.08, 0);
     this.group.add(bulb);
 
+    /* AIMOD - lampu di dalam ruangan rumah eksposurenya diperbaiki */
     // Lights
-    this.ceilingPointLight = new THREE.PointLight(0xfff4d6, 18, 16, 1.5);
+    this.ceilingPointLight = new THREE.PointLight(0xffe6bd, 8.5, 13, 1.7);
     this.ceilingPointLight.position.set(0, 2.98, 0);
     this.ceilingPointLight.castShadow = true;
     this.ceilingPointLight.shadow.mapSize.set(1024, 1024);
     this.ceilingPointLight.shadow.bias = -0.001;
     this.group.add(this.ceilingPointLight);
 
-    this.ceilingSpotLight = new THREE.SpotLight(0xfff7e6, 22, 12, Math.PI * 0.36, 0.5, 1.4);
+    this.ceilingSpotLight = new THREE.SpotLight(0xfff0d4, 10.5, 11, Math.PI * 0.34, 0.72, 1.6);
     this.ceilingSpotLight.position.set(0, 3.0, -0.4);
     this.ceilingSpotLight.target.position.set(0, 0.78, -2.1);
     this.group.add(this.ceilingSpotLight);
@@ -317,11 +319,12 @@ export class HouseEnvironment {
     this.interactables.push(plate, this.switchLever);
   }
 
+  /* AIMOD - lampu di dalam ruangan rumah eksposurenya diperbaiki */
   toggleLamp() {
     this.lampOn = !this.lampOn;
-    this.ceilingPointLight.intensity = this.lampOn ? 18 : 0;
-    this.ceilingSpotLight.intensity = this.lampOn ? 22 : 0;
-    this.lampBulbMat.emissiveIntensity = this.lampOn ? 1.8 : 0.05;
+    this.ceilingPointLight.intensity = this.lampOn ? 8.5 : 0;
+    this.ceilingSpotLight.intensity = this.lampOn ? 10.5 : 0;
+    this.lampBulbMat.emissiveIntensity = this.lampOn ? 1.15 : 0.04;
     this.switchLever.rotation.x = this.lampOn ? -0.25 : 0.25;
     this.switchLedMat.color.setHex(this.lampOn ? 0x22c55e : 0xef4444);
     this.switchLedMat.emissive.setHex(this.lampOn ? 0x22c55e : 0xef4444);
@@ -592,16 +595,17 @@ export class HouseEnvironment {
     this.group.add(plant);
   }
 
+  /* AIMOD - lalu perbaiki teks buat klik object kan harus pakai keyboard huruf E kecuali mau diubah konsepnya pakai click */
   getPromptForType(type) {
     switch (type) {
       case 'door':
-        return this.doorOpen ? '[E] Tutup Pintu' : '[E] Buka Pintu';
+        return this.doorOpen ? '[E] / Klik: Tutup Pintu' : '[E] / Klik: Buka Pintu';
       case 'lightSwitch':
-        return this.lampOn ? '[E] Matikan Lampu' : '[E] Nyalakan Lampu';
+        return this.lampOn ? '[E] / Klik: Matikan Lampu' : '[E] / Klik: Nyalakan Lampu';
       case 'sofa':
-        return '[E] Duduk di Sofa';
+        return '[E] / Klik: Duduk di Sofa';
       case 'laptop':
-        return '[E] Scramble Rubik & Reset Timer';
+        return '[E] / Klik: Scramble & Reset Timer';
       default:
         return '';
     }
