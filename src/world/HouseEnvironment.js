@@ -522,18 +522,6 @@ export class HouseEnvironment {
     addPart(new THREE.BoxGeometry(0.82, 0.14, 0.9), cushionMat, 0.1, 0.39, -0.46);
     addPart(new THREE.BoxGeometry(0.82, 0.14, 0.9), cushionMat, 0.1, 0.39, 0.46);
 
-    // Throw pillow
-    const pillow = new THREE.Mesh(
-      new THREE.BoxGeometry(0.16, 0.34, 0.38),
-      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.8 })
-    );
-    pillow.position.set(-0.18, 0.6, -0.68);
-    pillow.rotation.z = -0.25;
-    pillow.castShadow = true;
-    pillow.userData = { interactType: 'sofa' };
-    sofaGroup.add(pillow);
-    this.interactables.push(pillow);
-
     this.group.add(sofaGroup);
 
     this.physics.addStaticBox({
