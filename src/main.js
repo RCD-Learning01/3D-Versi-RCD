@@ -58,15 +58,15 @@ const scene = new THREE.Scene();
 // ADD SKY BOX IN THIS PARTICULAR BLOCK
 const cubeLoader = new THREE.CubeTextureLoader();
 const skyTexture = cubeLoader.load([
-      '../assets/skyTexture/px.png', '../assets/skyTexture/nx.png',
-      '../assets/skyTexture/py.png', '../assets/skyTexture/ny.png',
-      '../assets/skyTexture/pz.png', '../assets/skyTexture/nz.png',
+  '../assets/skyTexture/px.png', '../assets/skyTexture/nx.png',
+  '../assets/skyTexture/py.png', '../assets/skyTexture/ny.png',
+  '../assets/skyTexture/pz.png', '../assets/skyTexture/nz.png',
 ]);
 scene.background = skyTexture;
 scene.environment = skyTexture;
 
 // AFTER THAT, ADD THE FOG, after the bekgrond, if before, the fog is ketutupan
-scene.fog = new THREE.Fog(0x9bd0f5,36,95);
+scene.fog = new THREE.Fog(0x9bd0f5, 30, 90); //params: color, density start, density end
 
 // AI GEN
 const camera = new THREE.PerspectiveCamera(
