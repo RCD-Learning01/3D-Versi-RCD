@@ -43,6 +43,7 @@ import { PlacementController } from './core/PlacementController.js';
 import { InputController, INPUT_MODES } from './core/InputController.js';
 import { VncDisplayController } from './core/VncDisplayController.js';
 import { NetworkManager } from './core/NetworkManager.js';
+import { VoiceManager } from './core/VoiceManager.js';
 import { WORLD_CONFIG } from './world/WorldConfig.js';
 import { OutdoorCity } from './world/OutdoorCity.js';
 import { MiniMap } from './world/MiniMap.js';
@@ -154,6 +155,8 @@ const vncController = new VncDisplayController({
 const remotePlayers = new Map(); // playerId -> RemotePlayer
 let pcLocks = {}; // entityId -> { playerId, playerName }
 let rubikOwnerId = null;
+const voicePillEl = document.getElementById('voice-pill');
+let voiceManager = null;
 
 function isWorkstationLockedByOther(entityId) {
   const lock = pcLocks[entityId];
@@ -190,10 +193,51 @@ const network = new NetworkManager({
       pcLocks = {};
       rubikOwnerId = null;
       rubik.setRemoteControlled(false);
+      voiceManager?.onDisconnect();
       chatOverlay.appendSystem('Terputus dari server — beralih ke mode offline');
     }
   },
   onMessage: (msg) => handleNetworkMessage(msg),
+});
+
+voiceManager = new VoiceManager({
+  camera,
+  network,
+  getRemotePlayer: (id) => remotePlayers.get(id) || null,
+  onStateChange: ({ status }) => {
+    if (!voicePillEl) return;
+    voicePillEl.className = `voice-pill ${status}`;
+    if (status === 'insecure') {
+      voicePillEl.textContent = 'Voice: HTTPS';
+      voicePillEl.title = 'Voice chat membutuhkan HTTPS atau localhost';
+    } else if (status === 'speaking') {
+      voicePillEl.textContent = 'Speaking [M]';
+      voicePillEl.title = 'Mic aktif — tekan M untuk mute';
+    } else if (status === 'live') {
+      voicePillEl.textContent = 'Mic On [M]';
+      voicePillEl.title = 'Mic aktif — tekan M untuk mute';
+    } else if (status === 'error') {
+      voicePillEl.textContent = 'Mic Error';
+      voicePillEl.title = 'Klik atau tekan M untuk coba lagi';
+    } else {
+      voicePillEl.textContent = 'Mic Off [M]';
+      voicePillEl.title = 'Tekan M atau klik untuk aktifkan 3D Voice';
+    }
+  },
+});
+
+async function handleToggleMute() {
+  const res = await voiceManager.toggleMute();
+  if (!res.ok) {
+    showToast(res.reason || 'Voice chat tidak tersedia', true, 3200);
+  } else {
+    showToast(res.muted ? 'Mikrofon dimatikan (Muted)' : '3D Proximity Voice aktif');
+  }
+}
+
+voicePillEl?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  handleToggleMute();
 });
 
 const rubik = new RubiksCube(
@@ -443,6 +487,7 @@ function handleNetworkMessage(msg) {
       for (const p of msg.players || []) {
         if (p.id === msg.playerId) continue;
         remotePlayers.set(p.id, new RemotePlayer(scene, p));
+        voiceManager.onPeerJoin(p.id);
       }
 
       if (msg.worldState) {
@@ -464,6 +509,7 @@ function handleNetworkMessage(msg) {
       if (!msg.player || msg.player.id === network.playerId) break;
       if (!remotePlayers.has(msg.player.id)) {
         remotePlayers.set(msg.player.id, new RemotePlayer(scene, msg.player));
+        voiceManager.onPeerJoin(msg.player.id);
       }
       chatOverlay.setConnectionState(true, remotePlayers.size + 1);
       chatOverlay.appendSystem(`${msg.player.name} bergabung ke dunia`);
@@ -483,6 +529,7 @@ function handleNetworkMessage(msg) {
     }
 
     case 'player:leave': {
+      voiceManager.onPeerLeave(msg.playerId);
       const rp = remotePlayers.get(msg.playerId);
       if (rp) {
         chatOverlay.appendSystem(`${rp.name} keluar`);
@@ -602,6 +649,11 @@ function handleNetworkMessage(msg) {
 
     case 'chat:message': {
       if (msg.message) chatOverlay.appendMessage(msg.message);
+      break;
+    }
+
+    case 'rtc:signal': {
+      voiceManager.handleSignal(msg.from, msg.signal);
       break;
     }
 
@@ -879,6 +931,9 @@ input.bind({
     if (controls.isLocked) controls.unlock();
     input.setMode(INPUT_MODES.CHAT);
     chatOverlay.open();
+  },
+  onToggleMute: () => {
+    handleToggleMute();
   },
 });
 
@@ -1180,6 +1235,7 @@ function updateHUD() {
     ['F', 'Pindah'],
     ['Del', 'Hapus'],
     ['T', 'Chat'],
+    ['M', 'Mic'],
     ['N', 'Map'],
   ]);
 }
@@ -1210,6 +1266,7 @@ function animate() {
   for (const rp of remotePlayers.values()) {
     rp.update(dt);
   }
+  voiceManager.update(dt);
 
   camera.getWorldDirection(camDir);
   const yaw = Math.atan2(-camDir.x, -camDir.z);

@@ -25,7 +25,16 @@ Jadi kita berada di suatu ruangan, ada meja dan diatasnya ada sebuah rubik, keti
 Optional: Kalau mau ada laptop buat sebagai timernya seperti web cstimer dan ketika rubik dimainkan, akan ada timernya.
 
 untuk model hp victus gamingnya sudah saya masukkan di folder yaa. */
+import fs from 'node:fs';
 import { defineConfig } from 'vite';
+
+const httpsConfig =
+  process.env.SSL_KEY && process.env.SSL_CERT
+    ? {
+        key: fs.readFileSync(process.env.SSL_KEY),
+        cert: fs.readFileSync(process.env.SSL_CERT),
+      }
+    : undefined;
 
 export default defineConfig({
   assetsInclude: ['**/*.fbx', '**/*.glb', '**/*.gltf'],
@@ -41,6 +50,7 @@ export default defineConfig({
     host: true,
     port: 5173,
     open: false,
+    https: httpsConfig,
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:3001',
