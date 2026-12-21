@@ -406,6 +406,24 @@ export class ModularHouse extends BaseEntity {
     return this.props.doorOpen;
   }
 
+  applyRemoteProps(props = {}) {
+    if (typeof props.lampOn === 'boolean' && props.lampOn !== this.props.lampOn) {
+      this.props.lampOn = props.lampOn;
+      this._applyLampVisual();
+    }
+    if (typeof props.doorOpen === 'boolean' && props.doorOpen !== this.props.doorOpen) {
+      this.props.doorOpen = props.doorOpen;
+      this.targetDoorAngle = this.props.doorOpen ? -Math.PI * 0.54 : 0;
+      if (this.doorColliderSpec) {
+        this.doorColliderSpec.enabled = !this.props.doorOpen;
+      }
+      this.syncColliders();
+    }
+    if (typeof props.label === 'string') {
+      this.props.label = props.label;
+    }
+  }
+
   getPrompt(interactType) {
     if (interactType === 'door') {
       return this.props.doorOpen

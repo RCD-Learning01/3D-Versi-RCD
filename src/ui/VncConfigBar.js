@@ -32,6 +32,7 @@ export class VncConfigBar {
     this.passInput = document.getElementById('vnc-pass-input');
     this.connectBtn = document.getElementById('vnc-connect-btn');
     this.statusBadge = document.getElementById('vnc-status-badge');
+    this.lockBadge = document.getElementById('vnc-lock-badge');
 
     this.scrambleBtn = document.getElementById('vnc-scramble-btn');
     this.resetBtn = document.getElementById('vnc-reset-btn');
@@ -154,6 +155,17 @@ export class VncConfigBar {
   updateStatus(entityId, status) {
     if (!this.isOpen || !this.entity || this.entity.id !== entityId) return;
     this._applyStatusBadge(status);
+  }
+
+  setLockInfo(lockInfo, myPlayerId) {
+    if (!this.lockBadge) return;
+    if (lockInfo && lockInfo.playerId && lockInfo.playerId !== myPlayerId) {
+      this.lockBadge.textContent = `Dikontrol oleh ${lockInfo.playerName}`;
+      this.lockBadge.classList.remove('hidden');
+    } else {
+      this.lockBadge.textContent = '';
+      this.lockBadge.classList.add('hidden');
+    }
   }
 
   _applyStatusBadge(status) {

@@ -184,6 +184,89 @@ export class WorldEntityManager {
     this._pendingDelete = null;
   }
 
+  /**
+   * Reconciles an authoritative `entity:added` event from the server.
+   */
+  applyRemoteEntityAdded(entityData, clientTempId = null) {
+    if (!entityData?.id) return null;
+    if (clientTempId && clientTempId !== entityData.id && this.entities.has(clientTempId)) {
+      const existing = this.entities.get(clientTempId);
+      this.entities.delete(clientTempId);
+      existing.id = entityData.id;
+      existing.group.name = `entity:${entityData.id}`;
+      existing.group.userData.entityId = entityData.id;
+      for (const m of existing.interactables) m.userData.entityId = entityData.id;
+      for (const s of existing.placeableSurfaces) {
+        s.userData.entityId = entityData.id;
+        s.userData.surfaceOwnerId = entityData.id;
+      }
+      this.entities.set(entityData.id, existing);
+      return existing;
+    }
+    if (this.entities.has(entityData.id)) {
+      return this.entities.get(entityData.id);
+    }
+    return this.addEntity(entityData, { syncColliders: true });
+  }
+
+  /**
+   * Reconciles an authoritative `entity:updated` event (move/rotate/reparent).
+   */
+  applyRemoteEntityUpdated(entityData) {
+    if (!entityData?.id) return null;
+    const ent = this.entities.get(entityData.id);
+    if (!ent) {
+      return this.addEntity(entityData, { syncColliders: true });
+    }
+    const pos = new THREE.Vector3().fromArray(entityData.position || [0, 0, 0]);
+    const rotY = Number(entityData.rotationY) || 0;
+    this.reparentAndPlace(ent, entityData.parentId || null, pos, rotY);
+    if (entityData.props) {
+      this.applyRemoteProps(ent.id, entityData.props);
+    }
+    return ent;
+  }
+
+  /**
+   * Reconciles an authoritative `entity:propsUpdated` event (lamp, door, VNC config, label).
+   */
+  applyRemoteProps(id, props) {
+    const ent = this.entities.get(id);
+    if (!ent || !props) return null;
+
+    if (ent.applyRemoteProps) {
+      ent.applyRemoteProps(props);
+    } else if (ent.type === 'laptop_victus' || ent.type === 'desktop_pc') {
+      if (props.label !== undefined) ent.setLabel(props.label);
+      if (props.vnc) ent.setVncConfig(props.vnc);
+      if (props.mode && props.mode !== ent.props.mode) ent.setMode(props.mode);
+    } else {
+      ent.props = { ...ent.props, ...props };
+    }
+    return ent;
+  }
+
+  /**
+   * Reconciles an authoritative `entity:removed` cascade event.
+   */
+  applyRemoteRemoved(ids = []) {
+    const removed = [];
+    // Dispose children before parents
+    for (let i = ids.length - 1; i >= 0; i--) {
+      const id = ids[i];
+      const ent = this.entities.get(id);
+      if (ent) {
+        ent.dispose();
+        this.entities.delete(id);
+        removed.push(id);
+      }
+    }
+    if (removed.length > 0) {
+      this.physics.wakeDynamicBodies();
+    }
+    return removed;
+  }
+
   getInteractables() {
     const list = [];
     for (const ent of this.entities.values()) {

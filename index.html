@@ -131,6 +131,7 @@ untuk model hp victus gamingnya sudah saya masukkan di folder yaa. -->
         <input id="vnc-pass-input" class="vnc-input vnc-input-pass" type="password" placeholder="Password (tab)" />
         <button id="vnc-connect-btn" class="vnc-btn accent" type="button">Connect</button>
         <span id="vnc-status-badge" class="vnc-status-badge">Disconnected</span>
+        <span id="vnc-lock-badge" class="vnc-lock-badge hidden"></span>
       </div>
 
       <div class="vnc-bar-group">
@@ -148,6 +149,19 @@ untuk model hp victus gamingnya sudah saya masukkan di folder yaa. -->
 
     <!-- Hidden Offscreen Dock for Background/Peeking noVNC Sessions -->
     <div id="vnc-offscreen-dock" class="vnc-offscreen-dock" aria-hidden="true"></div>
+
+    <!-- Multiplayer Status & Text Chat Overlay (press T to chat) -->
+    <div id="chat-overlay" class="chat-overlay">
+      <div class="net-status-bar">
+        <span id="net-status-dot" class="net-status-dot"></span>
+        <span id="net-status-text" class="net-status-text">Offline (Local Save)</span>
+        <input id="net-name-input" class="net-name-input" type="text" maxlength="24" placeholder="Nama" title="Ubah nama player" />
+      </div>
+      <div id="chat-messages" class="chat-messages"></div>
+      <form id="chat-form" class="chat-form hidden">
+        <input id="chat-input" class="chat-input" type="text" maxlength="300" placeholder="Ketik pesan... (Enter kirim, Esc tutup)" />
+      </form>
+    </div>
 
     <script type="module" src="/src/main.js"></script>
   </body>

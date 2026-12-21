@@ -75,6 +75,10 @@ export class RubiksCube {
 
     // State: 'WORLD' | 'HELD'
     this.holdState = 'WORLD';
+    this.remoteControlled = false;
+    this._remoteTargetPos = initialPosition.clone();
+    this._remoteTargetQuat = new THREE.Quaternion();
+    this.onLayerMove = null;
     this.inspectQuat = new THREE.Quaternion();
     this.inspectQuat.setFromEuler(new THREE.Euler(0.35, -0.45, 0));
 
@@ -290,6 +294,66 @@ export class RubiksCube {
   }
 
   /**
+   * Applies an exact scramble sequence string (e.g. "R U' F ...") received over network.
+   */
+  applyScrambleSequence(seqStr) {
+    this._flushPendingMovesInstant();
+    const tokens = String(seqStr || '').trim().split(/\s+/).filter(Boolean);
+    for (const token of tokens) {
+      const base = token[0]?.toUpperCase();
+      const prime = token.includes("'");
+      const spec = MOVE_TABLE[base];
+      if (!spec) continue;
+      this._applyMoveInstant(spec.axis, spec.slice, prime ? -spec.dir : spec.dir);
+    }
+    this.hasScrambledSinceLastSolve = true;
+    this.firstMoveFired = false;
+  }
+
+  /**
+   * Switches local physics body between KINEMATIC (when another player owns the cube)
+   * and DYNAMIC (when released back to the world).
+   */
+  setRemoteControlled(isRemote) {
+    this.remoteControlled = Boolean(isRemote);
+    if (this.remoteControlled) {
+      this.holdState = 'WORLD';
+      this.body.type = CANNON.Body.KINEMATIC;
+      this.body.collisionResponse = false;
+      this.body.velocity.setZero();
+      this.body.angularVelocity.setZero();
+      this.body.sleep();
+    } else if (this.holdState === 'WORLD') {
+      this.body.type = CANNON.Body.DYNAMIC;
+      this.body.mass = 0.35;
+      this.body.updateMassProperties();
+      this.body.collisionResponse = true;
+      this.body.position.set(this.root.position.x, this.root.position.y, this.root.position.z);
+      this.body.quaternion.set(
+        this.root.quaternion.x,
+        this.root.quaternion.y,
+        this.root.quaternion.z,
+        this.root.quaternion.w
+      );
+      this.body.wakeUp();
+    }
+  }
+
+  applyRemotePose(positionArr, quaternionArr) {
+    if (Array.isArray(positionArr) && positionArr.length === 3) {
+      this._remoteTargetPos.set(positionArr[0], positionArr[1], positionArr[2]);
+    }
+    if (Array.isArray(quaternionArr) && quaternionArr.length === 4) {
+      this._remoteTargetQuat.set(
+        quaternionArr[0],
+        quaternionArr[1],
+        quaternionArr[2],
+        quaternionArr[3]
+      );
+    }
+  }
+
+  /**
    * Resets the Rubik's cube back to solved state.
    */
   resetSolved() {
@@ -380,6 +444,9 @@ export class RubiksCube {
 
     const slice = Math.round(cubie.position[axis] / this.stepSize);
     this.enqueueMove(axis, slice, dir, 0.16, false);
+    if (this.onLayerMove) {
+      this.onLayerMove({ axis, slice, dir });
+    }
     return true;
   }
 
@@ -548,7 +615,18 @@ export class RubiksCube {
     }
 
     // Sync world/held transform
-    if (this.holdState === 'HELD') {
+    if (this.remoteControlled) {
+      const t = Math.min(1, dt * 16);
+      this.root.position.lerp(this._remoteTargetPos, t);
+      this.root.quaternion.slerp(this._remoteTargetQuat, t);
+      this.body.position.set(this.root.position.x, this.root.position.y, this.root.position.z);
+      this.body.quaternion.set(
+        this.root.quaternion.x,
+        this.root.quaternion.y,
+        this.root.quaternion.z,
+        this.root.quaternion.w
+      );
+    } else if (this.holdState === 'HELD') {
       // In Play Mode (cursor unlocked): center in front of camera; in Walk Mode: comfortable right-hand hold
       const offset = isPlayMode
         ? new THREE.Vector3(0, -0.02, -0.52)

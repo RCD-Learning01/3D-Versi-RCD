@@ -42,13 +42,16 @@ import { WorldEntityManager } from './core/WorldEntityManager.js';
 import { PlacementController } from './core/PlacementController.js';
 import { InputController, INPUT_MODES } from './core/InputController.js';
 import { VncDisplayController } from './core/VncDisplayController.js';
+import { NetworkManager } from './core/NetworkManager.js';
 import { WORLD_CONFIG } from './world/WorldConfig.js';
 import { OutdoorCity } from './world/OutdoorCity.js';
 import { MiniMap } from './world/MiniMap.js';
 import { RubiksCube } from './entities/RubiksCube.js';
+import { RemotePlayer } from './entities/RemotePlayer.js';
 import { HudOverlay } from './ui/HudOverlay.js';
 import { BuildPanel } from './ui/BuildPanel.js';
 import { VncConfigBar } from './ui/VncConfigBar.js';
+import { ChatOverlay } from './ui/ChatOverlay.js';
 /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
 import { OpeningIntro } from './ui/OpeningIntro.js';
 
@@ -141,9 +144,56 @@ const vncController = new VncDisplayController({
   onStatusChange: (entityId, status) => {
     vncConfigBar?.updateStatus(entityId, status);
     if (focusedWorkstation?.id === entityId && status === 'connected') {
-      vncController.setFocusedWorkstation(focusedWorkstation);
+      vncController.setFocusedWorkstation(focusedWorkstation, {
+        readOnly: isWorkstationLockedByOther(entityId),
+      });
     }
   },
+});
+
+const remotePlayers = new Map(); // playerId -> RemotePlayer
+let pcLocks = {}; // entityId -> { playerId, playerName }
+let rubikOwnerId = null;
+
+function isWorkstationLockedByOther(entityId) {
+  const lock = pcLocks[entityId];
+  return Boolean(lock && lock.playerId && network?.playerId && lock.playerId !== network.playerId);
+}
+
+const chatOverlay = new ChatOverlay({
+  onSend: (text) => {
+    if (network.connected) {
+      network.sendChat(text);
+    } else {
+      chatOverlay.appendMessage({ name: 'Anda (Offline)', color: '#38bdf8', text });
+    }
+  },
+  onRename: (name) => {
+    network.sendRename(name);
+    showToast(`Nama diubah menjadi "${name}"`);
+  },
+  onClose: () => {
+    if (input.mode === INPUT_MODES.CHAT) {
+      input.setMode(INPUT_MODES.EXPLORE);
+    }
+  },
+});
+
+const network = new NetworkManager({
+  onConnectionChange: (online) => {
+    chatOverlay.setConnectionState(online, remotePlayers.size + 1, network.playerName);
+    if (online) {
+      showToast('Terhubung ke server multiplayer');
+    } else {
+      for (const rp of remotePlayers.values()) rp.dispose();
+      remotePlayers.clear();
+      pcLocks = {};
+      rubikOwnerId = null;
+      rubik.setRemoteControlled(false);
+      chatOverlay.appendSystem('Terputus dari server — beralih ke mode offline');
+    }
+  },
+  onMessage: (msg) => handleNetworkMessage(msg),
 });
 
 const rubik = new RubiksCube(
@@ -154,10 +204,20 @@ const rubik = new RubiksCube(
   () => entityManager.getPrimaryTimerDevice()?.stopTimer(true)
 );
 
+// Load world from localStorage or default seed (server snapshot overrides once connected)
 const loadSource = entityManager.loadFromLocalStorageOrDefault(rubik);
 if (loadSource === 'localStorage') {
   showToast('World dimuat dari penyimpanan lokal');
 }
+
+rubik.onLayerMove = ({ axis, slice, dir }) => {
+  if (network.connected) {
+    rubikOwnerId = network.playerId;
+    network.sendRubikAction('layer', { axis, slice, dir });
+  }
+};
+
+network.connect();
 
 // --- Controls & Player State ---
 const controls = new PointerLockControls(camera, document.body);
@@ -230,16 +290,32 @@ function getHoveredEntity(maxDist = 8.0) {
 }
 
 function triggerScramble() {
+  if (rubik.remoteControlled) {
+    rubik.setRemoteControlled(false);
+  }
   const seq = rubik.scramble(18);
   const timerDev = entityManager.getPrimaryTimerDevice();
   if (timerDev) timerDev.setScramble(seq);
+  if (network.connected) {
+    rubikOwnerId = network.playerId;
+    network.claimRubik();
+    network.sendRubikAction('scramble', { seq });
+  }
   showToast('Rubik di-scramble & timer siap!');
 }
 
 function triggerResetRubik() {
+  if (rubik.remoteControlled) {
+    rubik.setRemoteControlled(false);
+  }
   rubik.resetSolved();
   const timerDev = entityManager.getPrimaryTimerDevice();
   if (timerDev) timerDev.resetToIdle();
+  if (network.connected) {
+    rubikOwnerId = network.playerId;
+    network.claimRubik();
+    network.sendRubikAction('reset');
+  }
   showToast('Rubik di-reset');
 }
 
@@ -277,6 +353,9 @@ function placeHeldRubik() {
   }
 
   input.setMode(INPUT_MODES.EXPLORE);
+  if (network.connected) {
+    network.sendRubikPose(rubik.root.position, rubik.root.quaternion, 'WORLD', true);
+  }
   entityManager.saveToLocalStorage(rubik);
 }
 
@@ -286,6 +365,10 @@ function throwHeldRubik() {
   camera.getWorldDirection(forward);
   const origin = camera.position.clone().addScaledVector(forward, 0.55);
   rubik.throwFrom(origin, forward, 10.5);
+  if (network.connected) {
+    rubikOwnerId = network.playerId;
+    network.claimRubik();
+  }
   input.setMode(INPUT_MODES.EXPLORE);
 }
 
@@ -302,12 +385,18 @@ function handleInteract() {
 
   if (hitType === 'door' && entity?.toggleDoor) {
     entity.toggleDoor();
+    if (network.connected) {
+      network.sendEntityProps(entity.id, { doorOpen: entity.props.doorOpen });
+    }
     entityManager.saveToLocalStorage(rubik);
     return;
   }
 
   if (hitType === 'lightSwitch' && entity?.toggleLamp) {
     entity.toggleLamp();
+    if (network.connected) {
+      network.sendEntityProps(entity.id, { lampOn: entity.props.lampOn });
+    }
     entityManager.saveToLocalStorage(rubik);
     return;
   }
@@ -332,9 +421,192 @@ function handleInteract() {
   }
 
   if (hitType === 'rubik') {
+    if (rubik.remoteControlled) {
+      rubik.setRemoteControlled(false);
+    }
     rubik.pickUp();
+    if (network.connected) {
+      rubikOwnerId = network.playerId;
+      network.claimRubik();
+    }
     input.setMode(INPUT_MODES.RUBIK_PLAY);
     if (controls.isLocked) controls.unlock();
+  }
+}
+
+function handleNetworkMessage(msg) {
+  switch (msg.type) {
+    case 'welcome': {
+      for (const rp of remotePlayers.values()) rp.dispose();
+      remotePlayers.clear();
+
+      for (const p of msg.players || []) {
+        if (p.id === msg.playerId) continue;
+        remotePlayers.set(p.id, new RemotePlayer(scene, p));
+      }
+
+      if (msg.worldState) {
+        standUpFromSeat();
+        if (focusedWorkstation) exitPcFocus({ restoreCamera: true });
+        entityManager.loadSnapshot(msg.worldState, rubik);
+      }
+
+      pcLocks = msg.locks || {};
+      rubikOwnerId = msg.rubikOwnerId || null;
+      rubik.setRemoteControlled(Boolean(rubikOwnerId && rubikOwnerId !== network.playerId));
+
+      chatOverlay.setHistory(msg.chatHistory || []);
+      chatOverlay.setConnectionState(true, remotePlayers.size + 1, network.playerName);
+      break;
+    }
+
+    case 'player:join': {
+      if (!msg.player || msg.player.id === network.playerId) break;
+      if (!remotePlayers.has(msg.player.id)) {
+        remotePlayers.set(msg.player.id, new RemotePlayer(scene, msg.player));
+      }
+      chatOverlay.setConnectionState(true, remotePlayers.size + 1);
+      chatOverlay.appendSystem(`${msg.player.name} bergabung ke dunia`);
+      break;
+    }
+
+    case 'player:moved': {
+      const rp = remotePlayers.get(msg.playerId);
+      if (rp) rp.applyNetworkState(msg);
+      break;
+    }
+
+    case 'player:renamed': {
+      const rp = remotePlayers.get(msg.playerId);
+      if (rp) rp.setName(msg.name);
+      break;
+    }
+
+    case 'player:leave': {
+      const rp = remotePlayers.get(msg.playerId);
+      if (rp) {
+        chatOverlay.appendSystem(`${rp.name} keluar`);
+        rp.dispose();
+        remotePlayers.delete(msg.playerId);
+      }
+      chatOverlay.setConnectionState(true, remotePlayers.size + 1);
+      break;
+    }
+
+    case 'entity:added': {
+      entityManager.applyRemoteEntityAdded(msg.entity, msg.by === network.playerId ? msg.clientTempId : null);
+      break;
+    }
+
+    case 'entity:updated': {
+      if (msg.by === network.playerId) break;
+      entityManager.applyRemoteEntityUpdated(msg.entity);
+      break;
+    }
+
+    case 'entity:propsUpdated': {
+      if (msg.by === network.playerId) break;
+      entityManager.applyRemoteProps(msg.id, msg.props);
+      break;
+    }
+
+    case 'entity:removed': {
+      const ids = msg.ids || [];
+      for (const removedId of ids) vncController.onEntityRemoved(removedId);
+      if (sittingEntityId && ids.includes(sittingEntityId)) standUpFromSeat();
+      if (focusedWorkstation && ids.includes(focusedWorkstation.id)) {
+        exitPcFocus({ restoreCamera: true });
+      }
+      if (msg.by !== network.playerId) {
+        entityManager.applyRemoteRemoved(ids);
+      }
+      break;
+    }
+
+    case 'entity:forceRelease': {
+      const ids = msg.entityIds || [];
+      if (sittingEntityId && ids.includes(sittingEntityId)) {
+        standUpFromSeat();
+        showToast('Kursi/Sofa dipindah atau dihapus player lain');
+      }
+      if (focusedWorkstation && ids.includes(focusedWorkstation.id)) {
+        exitPcFocus({ restoreCamera: true });
+        showToast('Workstation dipindah atau dihapus player lain');
+      }
+      break;
+    }
+
+    case 'world:snapshot': {
+      standUpFromSeat();
+      if (focusedWorkstation) exitPcFocus({ restoreCamera: true });
+      for (const ws of entityManager.getWorkstations()) {
+        vncController.onEntityRemoved(ws.id);
+      }
+      entityManager.loadSnapshot(msg.worldState, rubik);
+      showToast('World disinkronkan dari server');
+      break;
+    }
+
+    case 'world:saved': {
+      showToast('World berhasil disimpan ke server (world.json)');
+      break;
+    }
+
+    case 'pc:locks': {
+      pcLocks = msg.locks || {};
+      if (focusedWorkstation) {
+        const lock = pcLocks[focusedWorkstation.id];
+        const lockedByOther = isWorkstationLockedByOther(focusedWorkstation.id);
+        vncConfigBar.setLockInfo(lock, network.playerId);
+        vncController.setFocusedWorkstation(focusedWorkstation, { readOnly: lockedByOther });
+      }
+      break;
+    }
+
+    case 'rubik:owner': {
+      rubikOwnerId = msg.ownerId || null;
+      const isRemote = Boolean(rubikOwnerId && rubikOwnerId !== network.playerId);
+      if (isRemote && rubik.holdState === 'HELD') {
+        if (input.mode === INPUT_MODES.RUBIK_PLAY) {
+          input.setMode(INPUT_MODES.EXPLORE);
+        }
+      }
+      rubik.setRemoteControlled(isRemote);
+      break;
+    }
+
+    case 'rubik:pose': {
+      if (msg.ownerId === network.playerId) break;
+      rubikOwnerId = msg.ownerId;
+      if (!rubik.remoteControlled) rubik.setRemoteControlled(true);
+      rubik.applyRemotePose(msg.position, msg.quaternion);
+      break;
+    }
+
+    case 'rubik:action': {
+      if (msg.ownerId === network.playerId) break;
+      const timerDev = entityManager.getPrimaryTimerDevice();
+      if (msg.action === 'notation' && msg.notation) {
+        rubik.enqueueNotation(msg.notation);
+      } else if (msg.action === 'layer' && msg.axis) {
+        rubik.enqueueMove(msg.axis, msg.slice, msg.dir, 0.16, false);
+      } else if (msg.action === 'scramble' && msg.seq) {
+        rubik.applyScrambleSequence(msg.seq);
+        if (timerDev) timerDev.setScramble(msg.seq);
+      } else if (msg.action === 'reset') {
+        rubik.resetSolved();
+        if (timerDev) timerDev.resetToIdle();
+      }
+      break;
+    }
+
+    case 'chat:message': {
+      if (msg.message) chatOverlay.appendMessage(msg.message);
+      break;
+    }
+
+    default:
+      break;
   }
 }
 
@@ -355,13 +627,22 @@ function enterPcFocus(workstation) {
   input.setMode(INPUT_MODES.PC_FOCUS);
   if (controls.isLocked) controls.unlock();
 
+  if (network.connected) {
+    network.requestPcLock(workstation.id);
+  }
+  const lockedByOther = isWorkstationLockedByOther(workstation.id);
   vncConfigBar.open(workstation, vncController.getSessionPassword(workstation.id));
-  vncController.setFocusedWorkstation(workstation);
+  vncConfigBar.setLockInfo(pcLocks[workstation.id], network.playerId);
+  vncController.setFocusedWorkstation(workstation, { readOnly: lockedByOther });
 }
 
 function exitPcFocus({ restoreCamera = true } = {}) {
   if (!focusedWorkstation) return;
+  const prevId = focusedWorkstation.id;
   focusedWorkstation = null;
+  if (network.connected) {
+    network.releasePcLock(prevId);
+  }
   vncConfigBar.close();
   vncController.setFocusedWorkstation(null);
 
@@ -374,7 +655,10 @@ function exitPcFocus({ restoreCamera = true } = {}) {
 
 vncConfigBar = new VncConfigBar({
   getStatus: (id) => vncController.getStatus(id),
-  onConfigChanged: () => {
+  onConfigChanged: (entity) => {
+    if (network.connected && entity) {
+      network.sendEntityProps(entity.id, entity.props);
+    }
     entityManager.saveToLocalStorage(rubik);
   },
   onModeSwitched: (entity, mode) => {
@@ -382,12 +666,20 @@ vncConfigBar = new VncConfigBar({
       vncController.disconnect(entity.id, { manual: true, redraw: false });
       vncController.setFocusedWorkstation(null);
     } else {
-      vncController.setFocusedWorkstation(entity);
+      vncController.setFocusedWorkstation(entity, {
+        readOnly: isWorkstationLockedByOther(entity.id),
+      });
     }
   },
   onConnect: (entity, password) => {
     vncController.clearManualDisconnect(entity.id);
-    vncController.connect(entity, { password, interactive: true });
+    vncController.connect(entity, {
+      password,
+      interactive: !isWorkstationLockedByOther(entity.id),
+    });
+    if (network.connected) {
+      network.sendEntityProps(entity.id, entity.props);
+    }
     entityManager.saveToLocalStorage(rubik);
   },
   onDisconnect: (entity) => {
@@ -409,6 +701,7 @@ vncConfigBar = new VncConfigBar({
     const res = entityManager.requestRemoveEntity(entity.id, { force: true });
     if (res.status === 'deleted') {
       for (const removedId of res.removedIds) vncController.onEntityRemoved(removedId);
+      if (network.connected) network.sendEntityRemove(entity.id);
       entityManager.saveToLocalStorage(rubik);
       showToast(`Workstation "${entity.id}" dihapus`);
     }
@@ -435,8 +728,12 @@ const buildPanel = new BuildPanel({
     }
   },
   onSave: () => {
-    const ok = entityManager.saveToLocalStorage(rubik);
-    showToast(ok ? 'World berhasil disimpan!' : 'Gagal menyimpan world', !ok);
+    if (network.connected) {
+      network.sendWorldSave();
+    } else {
+      const ok = entityManager.saveToLocalStorage(rubik);
+      showToast(ok ? 'World berhasil disimpan!' : 'Gagal menyimpan world', !ok);
+    }
   },
   onExport: () => {
     entityManager.exportJSON(rubik);
@@ -445,7 +742,10 @@ const buildPanel = new BuildPanel({
   onImport: async (file) => {
     try {
       standUpFromSeat();
-      await entityManager.importJSONFile(file, rubik);
+      const parsed = await entityManager.importJSONFile(file, rubik);
+      if (network.connected) {
+        network.sendWorldImport(parsed);
+      }
       showToast('World JSON berhasil dimuat!');
     } catch (err) {
       showToast(`Gagal import: ${err.message}`, true);
@@ -453,8 +753,12 @@ const buildPanel = new BuildPanel({
   },
   onResetWorld: () => {
     standUpFromSeat();
-    entityManager.resetToDefault(rubik);
-    showToast('World dikembalikan ke default');
+    if (network.connected) {
+      network.sendWorldReset();
+    } else {
+      entityManager.resetToDefault(rubik);
+      showToast('World dikembalikan ke default');
+    }
   },
 });
 
@@ -485,6 +789,10 @@ input.bind({
       input.setMode(INPUT_MODES.EXPLORE);
       return;
     }
+    if (mode === INPUT_MODES.CHAT) {
+      chatOverlay.close();
+      return;
+    }
     if (mode === INPUT_MODES.PC_FOCUS) {
       exitPcFocus({ restoreCamera: true });
       return;
@@ -497,7 +805,13 @@ input.bind({
     if (sittingEntityId) standUpFromSeat();
   },
   onInteract: handleInteract,
-  onRubikNotation: (notation) => rubik.enqueueNotation(notation),
+  onRubikNotation: (notation) => {
+    rubik.enqueueNotation(notation);
+    if (network.connected) {
+      rubikOwnerId = network.playerId;
+      network.sendRubikAction('notation', { notation });
+    }
+  },
   onScramble: triggerScramble,
   onResetRubik: triggerResetRubik,
   onThrowRubik: throwHeldRubik,
@@ -542,6 +856,9 @@ input.bind({
       if (sittingEntityId && res.removedIds.includes(sittingEntityId)) {
         standUpFromSeat();
       }
+      if (network.connected) {
+        network.sendEntityRemove(entity.id);
+      }
       entityManager.saveToLocalStorage(rubik);
       showToast(`Objek "${entity.id}" dihapus`);
     }
@@ -555,6 +872,13 @@ input.bind({
     buildPanel.close();
     const open = miniMap.toggleFullMap();
     if (open && controls.isLocked) controls.unlock();
+  },
+  onOpenChat: () => {
+    buildPanel.close();
+    miniMap.setFullMapOpen(false);
+    if (controls.isLocked) controls.unlock();
+    input.setMode(INPUT_MODES.CHAT);
+    chatOverlay.open();
   },
 });
 
@@ -573,7 +897,8 @@ canvas.addEventListener('mousedown', (e) => {
     openingIntro.isActive ||
     buildPanel.isOpen ||
     miniMap.fullMapOpen ||
-    input.mode === INPUT_MODES.PC_FOCUS
+    input.mode === INPUT_MODES.PC_FOCUS ||
+    input.mode === INPUT_MODES.CHAT
   ) {
     return;
   }
@@ -586,6 +911,13 @@ canvas.addEventListener('mousedown', (e) => {
       const result = placement.confirm();
       if (result) {
         input.setMode(INPUT_MODES.EXPLORE);
+        if (network.connected) {
+          if (result.mode === 'add') {
+            network.sendEntityAdd(result.entity.serialize());
+          } else {
+            network.sendEntityUpdate(result.entity.serialize());
+          }
+        }
         entityManager.saveToLocalStorage(rubik);
         showToast(
           result.mode === 'add'
@@ -700,7 +1032,8 @@ function updatePlayerMovement(dt) {
     openingIntro.isActive ||
     buildPanel.isOpen ||
     miniMap.fullMapOpen ||
-    input.mode === INPUT_MODES.PC_FOCUS
+    input.mode === INPUT_MODES.PC_FOCUS ||
+    input.mode === INPUT_MODES.CHAT
   ) {
     return;
   }
@@ -843,10 +1176,11 @@ function updateHUD() {
     ['WASD', 'Jalan'],
     ['Shift', 'Lari'],
     ['E / Klik', 'Interaksi'],
-    ['B', 'Build Panel'],
+    ['B', 'Build'],
     ['F', 'Pindah'],
     ['Del', 'Hapus'],
-    ['N', 'Full Map'],
+    ['T', 'Chat'],
+    ['N', 'Map'],
   ]);
 }
 
@@ -873,9 +1207,34 @@ function animate() {
   rubik.update(dt, camera, input.mode === INPUT_MODES.RUBIK_PLAY);
   updateSunShadowFollow();
 
+  for (const rp of remotePlayers.values()) {
+    rp.update(dt);
+  }
+
   camera.getWorldDirection(camDir);
   const yaw = Math.atan2(-camDir.x, -camDir.z);
-  miniMap.update(camera.position, yaw, rubik.root.position, entityManager.getAllEntities());
+  const pitch = Math.asin(THREE.MathUtils.clamp(camDir.y, -1, 1));
+
+  if (network.connected) {
+    network.sendPlayerPose(camera.position, yaw, pitch, sittingEntityId);
+    if (rubikOwnerId === network.playerId && !rubik.remoteControlled) {
+      const isMoving =
+        rubik.holdState === 'HELD' ||
+        rubik.body.velocity.lengthSquared() > 0.002 ||
+        rubik.body.angularVelocity.lengthSquared() > 0.002;
+      if (isMoving) {
+        network.sendRubikPose(rubik.root.position, rubik.root.quaternion, rubik.holdState);
+      }
+    }
+  }
+
+  miniMap.update(
+    camera.position,
+    yaw,
+    rubik.root.position,
+    entityManager.getAllEntities(),
+    Array.from(remotePlayers.values())
+  );
 
   updateHUD();
   renderer.render(scene, camera);

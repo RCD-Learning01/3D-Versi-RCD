@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "worldName": "Main Sandbox",
+  "updatedAt": "2026-12-21T00:00:00.000Z",
+  "entities": [
+    {
+      "id": "house-01",
+      "type": "house_modern",
+      "parentId": null,
+      "position": [0, 0, -2],
+      "rotationY": 0,
+      "props": { "lampOn": true, "doorOpen": false, "label": "Pool House" }
+    },
+    {
+      "id": "patio-01",
+      "type": "patio_pool",
+      "parentId": null,
+      "position": [0, 0, 5.6],
+      "rotationY": 0,
+      "props": { "label": "Main Patio" }
+    },
+    {
+      "id": "desk-01",
+      "type": "desk_modern",
+      "parentId": "house-01",
+      "position": [0, 0, -2.2],
+      "rotationY": 0,
+      "props": { "width": 2.8, "depth": 1.1 }
+    },
+    {
+      "id": "chair-01",
+      "type": "chair_office",
+      "parentId": "house-01",
+      "position": [0, 0, -1.15],
+      "rotationY": 3.1416,
+      "props": {}
+    },
+    {
+      "id": "sofa-01",
+      "type": "sofa_modern",
+      "parentId": "house-01",
+      "position": [-3.3, 0, 0.3],
+      "rotationY": 0,
+      "props": {}
+    },
+    {
+      "id": "laptop-01",
+      "type": "laptop_victus",
+      "parentId": "desk-01",
+      "position": [0.85, 0.78, -0.05],
+      "rotationY": -0.28,
+      "props": {
+        "mode": "cstimer",
+        "label": "HP Victus",
+        "vnc": { "targetId": null, "host": "127.0.0.1", "port": 5900, "shared": true }
+      }
+    },
+    {
+      "id": "pc-01",
+      "type": "desktop_pc",
+      "parentId": "desk-01",
+      "position": [-0.55, 0.78, -0.14],
+      "rotationY": 0.08,
+      "props": {
+        "mode": "cstimer",
+        "label": "Desktop PC #1",
+        "vnc": { "targetId": null, "host": "127.0.0.1", "port": 5901, "shared": true }
+      }
+    }
+  ],
+  "rubik": {
+    "position": [0.22, 0.875, -4.02],
+    "quaternion": [0, 0, 0, 1]
+  }
+}
