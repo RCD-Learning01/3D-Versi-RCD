@@ -31,7 +31,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 /**
  * Wrapper around Three.js FBXLoader, GLTFLoader, and TextureLoader
- * so local models and future Sketchfab GLB drop-ins load consistently.
+ * with built-in promise caching so spawning multiple instances reuses
+ * shared GPU textures/geometries safely.
  */
 export class AssetLoader {
   constructor() {
@@ -39,13 +40,33 @@ export class AssetLoader {
     this.textureLoader = new THREE.TextureLoader(this.loadingManager);
     this.fbxLoader = new FBXLoader(this.loadingManager);
     this.gltfLoader = new GLTFLoader(this.loadingManager);
+
+    this._textureCache = new Map();
+    this._fbxCache = new Map();
+    this._gltfCache = new Map();
   }
 
   /**
-   * Loads a texture with optional sRGB color space.
+   * Marks an object's geometries/materials as shared so entity.dispose()
+   * never destroys cached GPU resources still in use by other entities.
+   */
+  static markShared(resource) {
+    if (!resource) return resource;
+    resource.userData = resource.userData || {};
+    resource.userData.sharedAsset = true;
+    return resource;
+  }
+
+  /**
+   * Loads a texture (cached by url + sRGB flag).
    */
   loadTexture(url, isSRGB = false) {
-    return new Promise((resolve, reject) => {
+    const key = `${url}::${isSRGB ? 'srgb' : 'lin'}`;
+    if (this._textureCache.has(key)) {
+      return this._textureCache.get(key);
+    }
+
+    const promise = new Promise((resolve, reject) => {
       this.textureLoader.load(
         url,
         (tex) => {
@@ -53,35 +74,86 @@ export class AssetLoader {
             ? THREE.SRGBColorSpace
             : THREE.NoColorSpace;
           tex.needsUpdate = true;
+          AssetLoader.markShared(tex);
           resolve(tex);
         },
         undefined,
-        reject
+        (err) => {
+          this._textureCache.delete(key);
+          reject(err);
+        }
       );
     });
+
+    this._textureCache.set(key, promise);
+    return promise;
   }
 
   /**
-   * Loads an FBX model using a dedicated LoadingManager whose URL modifier
-   * redirects embedded relative texture lookups if needed.
+   * Loads an FBX template once (cached by url) and resolves with the template Group.
+   * Callers should clone the returned Group when instantiating multiple copies.
    */
-  loadFBX(url, urlModifier = null) {
+  loadFBXTemplate(url, urlModifier = null) {
+    if (this._fbxCache.has(url)) {
+      return this._fbxCache.get(url);
+    }
+
     const manager = new THREE.LoadingManager();
     if (urlModifier) {
       manager.setURLModifier(urlModifier);
     }
     const loader = new FBXLoader(manager);
-    return new Promise((resolve, reject) => {
-      loader.load(url, resolve, undefined, reject);
+    const promise = new Promise((resolve, reject) => {
+      loader.load(
+        url,
+        (group) => {
+          group.traverse((child) => {
+            if (child.isMesh && child.geometry) {
+              AssetLoader.markShared(child.geometry);
+            }
+          });
+          resolve(group);
+        },
+        undefined,
+        (err) => {
+          this._fbxCache.delete(url);
+          reject(err);
+        }
+      );
     });
+
+    this._fbxCache.set(url, promise);
+    return promise;
   }
 
   /**
-   * Loads a GLB/GLTF model (ready for future Sketchfab drop-ins).
+   * Loads an FBX model and returns a clone of the cached template.
+   */
+  loadFBX(url, urlModifier = null) {
+    return this.loadFBXTemplate(url, urlModifier).then((tpl) => tpl.clone(true));
+  }
+
+  /**
+   * Loads a GLB/GLTF template (cached by url) and returns a clone.
    */
   loadGLTF(url) {
-    return new Promise((resolve, reject) => {
-      this.gltfLoader.load(url, resolve, undefined, reject);
-    });
+    if (!this._gltfCache.has(url)) {
+      const promise = new Promise((resolve, reject) => {
+        this.gltfLoader.load(
+          url,
+          (gltf) => resolve(gltf),
+          undefined,
+          (err) => {
+            this._gltfCache.delete(url);
+            reject(err);
+          }
+        );
+      });
+      this._gltfCache.set(url, promise);
+    }
+    return this._gltfCache.get(url).then((gltf) => ({
+      ...gltf,
+      scene: gltf.scene.clone(true),
+    }));
   }
 }

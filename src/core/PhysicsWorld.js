@@ -28,10 +28,13 @@ untuk model hp victus gamingnya sudah saya masukkan di folder yaa. */
 import * as CANNON from 'cannon-es';
 import * as THREE from 'three';
 
+const Y_AXIS = new CANNON.Vec3(0, 1, 0);
+
 /**
  * Manages the cannon-es physics simulation for dynamic objects (Rubik's cube)
- * and static world colliders (floors, walls, desk, outdoor ground),
- * plus AABB collision helpers for the first-person player.
+ * and static world colliders (floors, walls, desks, doors, outdoor ground),
+ * plus 2D OBB collision helpers for the first-person player so rotated houses
+ * and furniture collide accurately without invisible walls.
  */
 export class PhysicsWorld {
   constructor() {
@@ -51,13 +54,15 @@ export class PhysicsWorld {
       })
     );
 
-    // Player horizontal AABB colliders: { minX, maxX, minZ, maxZ, minY, maxY, enabled, tag }
+    // Player horizontal 2D OBB colliders
     this.playerColliders = [];
     this.staticBodies = [];
+    this.dynamicBodies = [];
   }
 
   /**
-   * Adds a static box collider to both cannon-es and (optionally) player AABB list.
+   * Adds a static box collider (supports rotationY) to cannon-es and optionally player OBB list.
+   * Returns a handle `{ body, colliderRecord, ownerId }` that can be updated or removed.
    */
   addStaticBox({
     x,
@@ -66,8 +71,10 @@ export class PhysicsWorld {
     width,
     height,
     depth,
+    rotationY = 0,
     blocksPlayer = true,
     tag = 'static',
+    ownerId = null,
   }) {
     const shape = new CANNON.Box(
       new CANNON.Vec3(width / 2, height / 2, depth / 2)
@@ -78,26 +85,135 @@ export class PhysicsWorld {
       shape,
       position: new CANNON.Vec3(x, y, z),
     });
+    if (rotationY !== 0) {
+      body.quaternion.setFromAxisAngle(Y_AXIS, rotationY);
+    }
     this.world.addBody(body);
     this.staticBodies.push(body);
 
-    let colliderRecord = null;
+    const record = {
+      body,
+      colliderRecord: null,
+      ownerId,
+      tag,
+    };
+
     if (blocksPlayer) {
-      colliderRecord = {
-        minX: x - width / 2,
-        maxX: x + width / 2,
+      const cosR = Math.cos(rotationY);
+      const sinR = Math.sin(rotationY);
+      record.colliderRecord = {
+        cx: x,
+        cz: z,
+        halfW: width / 2,
+        halfD: depth / 2,
         minY: y - height / 2,
         maxY: y + height / 2,
-        minZ: z - depth / 2,
-        maxZ: z + depth / 2,
+        rotationY,
+        cosR,
+        sinR,
         enabled: true,
         tag,
+        ownerId,
         body,
       };
-      this.playerColliders.push(colliderRecord);
+      this.playerColliders.push(record.colliderRecord);
     }
 
-    return { body, colliderRecord };
+    return record;
+  }
+
+  /**
+   * Updates position, rotationY, vertical span, or enabled state of an existing static box handle.
+   */
+  updateStaticBox(record, { x, y, z, rotationY, height, enabled, collisionResponse } = {}) {
+    if (!record) return;
+    const { body, colliderRecord } = record;
+
+    if (body) {
+      const nx = x !== undefined ? x : body.position.x;
+      const ny = y !== undefined ? y : body.position.y;
+      const nz = z !== undefined ? z : body.position.z;
+      body.position.set(nx, ny, nz);
+
+      if (rotationY !== undefined) {
+        body.quaternion.setFromAxisAngle(Y_AXIS, rotationY);
+      }
+      if (enabled !== undefined && collisionResponse === undefined) {
+        body.collisionResponse = enabled;
+      }
+      if (collisionResponse !== undefined) {
+        body.collisionResponse = collisionResponse;
+      }
+    }
+
+    if (colliderRecord) {
+      if (x !== undefined) colliderRecord.cx = x;
+      if (z !== undefined) colliderRecord.cz = z;
+      if (y !== undefined) {
+        const halfH = height !== undefined ? height / 2 : (colliderRecord.maxY - colliderRecord.minY) / 2;
+        colliderRecord.minY = y - halfH;
+        colliderRecord.maxY = y + halfH;
+      }
+      if (rotationY !== undefined) {
+        colliderRecord.rotationY = rotationY;
+        colliderRecord.cosR = Math.cos(rotationY);
+        colliderRecord.sinR = Math.sin(rotationY);
+      }
+      if (enabled !== undefined) {
+        colliderRecord.enabled = enabled;
+      }
+    }
+
+    this.wakeDynamicBodies();
+  }
+
+  /**
+   * Removes a single static box collider handle cleanly.
+   */
+  removeStaticBox(record) {
+    if (!record) return;
+    if (record.body) {
+      this.world.removeBody(record.body);
+      const bodyIdx = this.staticBodies.indexOf(record.body);
+      if (bodyIdx !== -1) this.staticBodies.splice(bodyIdx, 1);
+    }
+    if (record.colliderRecord) {
+      const colIdx = this.playerColliders.indexOf(record.colliderRecord);
+      if (colIdx !== -1) this.playerColliders.splice(colIdx, 1);
+    }
+    this.wakeDynamicBodies();
+  }
+
+  /**
+   * Removes all static colliders belonging to a specific entity ownerId.
+   */
+  removeOwnerColliders(ownerId) {
+    if (!ownerId) return;
+    const toRemove = this.playerColliders
+      .filter((c) => c.ownerId === ownerId)
+      .map((c) => ({ body: c.body, colliderRecord: c }));
+
+    for (const r of toRemove) {
+      if (r.body) {
+        this.world.removeBody(r.body);
+        const bodyIdx = this.staticBodies.indexOf(r.body);
+        if (bodyIdx !== -1) this.staticBodies.splice(bodyIdx, 1);
+      }
+      const colIdx = this.playerColliders.indexOf(r.colliderRecord);
+      if (colIdx !== -1) this.playerColliders.splice(colIdx, 1);
+    }
+    this.wakeDynamicBodies();
+  }
+
+  /**
+   * Wakes sleeping dynamic bodies (e.g. Rubik's cube) when support geometry moves or disappears.
+   */
+  wakeDynamicBodies() {
+    for (const body of this.dynamicBodies) {
+      if (body.type === CANNON.Body.DYNAMIC) {
+        body.wakeUp();
+      }
+    }
   }
 
   /**
@@ -116,6 +232,7 @@ export class PhysicsWorld {
       angularDamping: 0.18,
     });
     this.world.addBody(body);
+    this.dynamicBodies.push(body);
     return body;
   }
 
@@ -125,7 +242,9 @@ export class PhysicsWorld {
   }
 
   /**
-   * Resolves player horizontal circle/AABB collision against active colliders.
+   * Resolves player horizontal circle vs. 2D OBB collision against active colliders.
+   * Transforms player (x, z) into box local space via -rotationY, clamps to half extents,
+   * then rotates the push vector back to world space.
    */
   resolvePlayerHorizontal(pos, radius = 0.38, playerBottomY = 0, playerHeight = 1.7) {
     const playerTopY = playerBottomY + playerHeight;
@@ -133,30 +252,46 @@ export class PhysicsWorld {
       if (!c.enabled) continue;
       if (playerTopY <= c.minY + 0.05 || playerBottomY >= c.maxY - 0.05) continue;
 
-      const closestX = THREE.MathUtils.clamp(pos.x, c.minX, c.maxX);
-      const closestZ = THREE.MathUtils.clamp(pos.z, c.minZ, c.maxZ);
-      const dx = pos.x - closestX;
-      const dz = pos.z - closestZ;
-      const distSq = dx * dx + dz * dz;
+      const rx = pos.x - c.cx;
+      const rz = pos.z - c.cz;
+
+      // World -> local (inverse Y rotation: Three.js/Cannon +Y rotates +Z toward +X)
+      const lx = rx * c.cosR - rz * c.sinR;
+      const lz = rx * c.sinR + rz * c.cosR;
+
+      const closestX = THREE.MathUtils.clamp(lx, -c.halfW, c.halfW);
+      const closestZ = THREE.MathUtils.clamp(lz, -c.halfD, c.halfD);
+
+      const dlx = lx - closestX;
+      const dlz = lz - closestZ;
+      const distSq = dlx * dlx + dlz * dlz;
 
       if (distSq < radius * radius) {
+        let plx = 0;
+        let plz = 0;
         const dist = Math.sqrt(distSq);
+
         if (dist > 0.0001) {
           const push = radius - dist;
-          pos.x += (dx / dist) * push;
-          pos.z += (dz / dist) * push;
+          plx = (dlx / dist) * push;
+          plz = (dlz / dist) * push;
         } else {
-          // Inside box fallback: push out along shallowest axis
-          const penLeft = Math.abs(pos.x - c.minX);
-          const penRight = Math.abs(c.maxX - pos.x);
-          const penFront = Math.abs(pos.z - c.minZ);
-          const penBack = Math.abs(c.maxZ - pos.z);
+          // Inside box fallback: push out along shallowest local axis
+          const penLeft = Math.abs(lx + c.halfW);
+          const penRight = Math.abs(c.halfW - lx);
+          const penFront = Math.abs(lz + c.halfD);
+          const penBack = Math.abs(c.halfD - lz);
           const minPen = Math.min(penLeft, penRight, penFront, penBack);
-          if (minPen === penLeft) pos.x = c.minX - radius;
-          else if (minPen === penRight) pos.x = c.maxX + radius;
-          else if (minPen === penFront) pos.z = c.minZ - radius;
-          else pos.z = c.maxZ + radius;
+
+          if (minPen === penLeft) plx = (-c.halfW - radius) - lx;
+          else if (minPen === penRight) plx = (c.halfW + radius) - lx;
+          else if (minPen === penFront) plz = (-c.halfD - radius) - lz;
+          else plz = (c.halfD + radius) - lz;
         }
+
+        // Local push -> world push (+rotationY)
+        pos.x += plx * c.cosR + plz * c.sinR;
+        pos.z += -plx * c.sinR + plz * c.cosR;
       }
     }
   }

@@ -78,11 +78,35 @@ untuk model hp victus gamingnya sudah saya masukkan di folder yaa. -->
       <!-- Top-right Mini-Map -->
       <div id="minimap-container" class="minimap-container">
         <canvas id="minimap-canvas" width="160" height="160"></canvas>
-        <div class="minimap-label">MINI MAP</div>
+        <div class="minimap-label">RADAR • [N] FULL MAP</div>
       </div>
+
+      <!-- Toast notification (non-blocking) -->
+      <div id="toast" class="toast hidden"></div>
 
       <!-- Bottom-left subtle control legend -->
       <div id="controls-bar" class="controls-bar"></div>
+    </div>
+
+    <!-- Full World Map Overlay (toggle with N) -->
+    <div id="fullmap-overlay" class="fullmap-overlay hidden">
+      <div class="fullmap-card">
+        <div class="fullmap-header">
+          <span>WORLD MAP (220×220m • 5×5 Plot Kosmetik)</span>
+          <span class="fullmap-hint">[N] / [Esc] Tutup</span>
+        </div>
+        <canvas id="fullmap-canvas" width="460" height="460"></canvas>
+      </div>
+    </div>
+
+    <!-- Build Sandbox Panel (toggle with B) -->
+    <div id="build-panel" class="build-panel hidden">
+      <div class="build-header">
+        <span>BUILD SANDBOX</span>
+        <button id="build-close-btn" class="build-close-btn" type="button">✕</button>
+      </div>
+      <div id="build-tabs" class="build-tabs"></div>
+      <div id="build-body" class="build-body"></div>
     </div>
 
     <script type="module" src="/src/main.js"></script>

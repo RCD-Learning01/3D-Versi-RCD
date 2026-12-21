@@ -28,14 +28,25 @@ untuk model hp victus gamingnya sudah saya masukkan di folder yaa. */
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 
+import skyPx from '../assets/skyTexture/px.png?url';
+import skyNx from '../assets/skyTexture/nx.png?url';
+import skyPy from '../assets/skyTexture/py.png?url';
+import skyNy from '../assets/skyTexture/ny.png?url';
+import skyPz from '../assets/skyTexture/pz.png?url';
+import skyNz from '../assets/skyTexture/nz.png?url';
+
 import { PhysicsWorld } from './core/PhysicsWorld.js';
 import { AssetLoader } from './core/AssetLoader.js';
-import { HouseEnvironment } from './world/HouseEnvironment.js';
+import { InteriorLightPool } from './core/InteriorLightPool.js';
+import { WorldEntityManager } from './core/WorldEntityManager.js';
+import { PlacementController } from './core/PlacementController.js';
+import { InputController, INPUT_MODES } from './core/InputController.js';
+import { WORLD_CONFIG } from './world/WorldConfig.js';
 import { OutdoorCity } from './world/OutdoorCity.js';
 import { MiniMap } from './world/MiniMap.js';
-import { HPVictusLaptop } from './entities/HPVictusLaptop.js';
 import { RubiksCube } from './entities/RubiksCube.js';
 import { HudOverlay } from './ui/HudOverlay.js';
+import { BuildPanel } from './ui/BuildPanel.js';
 /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
 import { OpeningIntro } from './ui/OpeningIntro.js';
 
@@ -51,93 +62,107 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.88;
 
 const scene = new THREE.Scene();
-//scene.background = new THREE.Color(0x9bd0f5);
-//scene.fog = new THREE.Fog(0x9bd0f5, 36, 95);
 
 // USER - 2472008
 // ADD SKY BOX IN THIS PARTICULAR BLOCK
 const cubeLoader = new THREE.CubeTextureLoader();
-const skyTexture = cubeLoader.load([
-  '../assets/skyTexture/px.png', '../assets/skyTexture/nx.png',
-  '../assets/skyTexture/py.png', '../assets/skyTexture/ny.png',
-  '../assets/skyTexture/pz.png', '../assets/skyTexture/nz.png',
-]);
+const skyTexture = cubeLoader.load([skyPx, skyNx, skyPy, skyNy, skyPz, skyNz]);
 scene.background = skyTexture;
 scene.environment = skyTexture;
 
 // AFTER THAT, ADD THE FOG, after the bekgrond, if before, the fog is ketutupan
-scene.fog = new THREE.Fog(0x9bd0f5, 30, 90); //params: color, density start, density end
+scene.fog = new THREE.Fog(
+  WORLD_CONFIG.fogColor,
+  WORLD_CONFIG.fogNear,
+  WORLD_CONFIG.fogFar
+);
 
 // AI GEN
 const camera = new THREE.PerspectiveCamera(
   68,
   window.innerWidth / window.innerHeight,
   0.05,
-  200
+  WORLD_CONFIG.cameraFar
 );
 const eyeHeight = 1.66;
-camera.position.set(0, eyeHeight, 1.6);
+camera.position.set(0, eyeHeight, -0.4);
 
 // --- Global Lighting ---
 /* AIMOD - lampu di dalam ruangan rumah eksposurenya diperbaiki */
-const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x64748b, 0.55);
+const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x64748b, 0.58);
 scene.add(hemiLight);
 
 /* AIMOD - lampu di dalam ruangan rumah eksposurenya diperbaiki */
+const sunDirOffset = new THREE.Vector3(24, 34, 22);
+const SHADOW_EXTENT = 42;
+const SHADOW_MAP_SIZE = 2048;
+const SHADOW_TEXEL_SIZE = (SHADOW_EXTENT * 2) / SHADOW_MAP_SIZE;
+
 const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.15);
-sunLight.position.set(18, 28, 20);
+sunLight.position.copy(sunDirOffset);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
 sunLight.shadow.camera.near = 2;
-sunLight.shadow.camera.far = 90;
-sunLight.shadow.camera.left = -36;
-sunLight.shadow.camera.right = 36;
-sunLight.shadow.camera.top = 36;
-sunLight.shadow.camera.bottom = -36;
+sunLight.shadow.camera.far = 140;
+sunLight.shadow.camera.left = -SHADOW_EXTENT;
+sunLight.shadow.camera.right = SHADOW_EXTENT;
+sunLight.shadow.camera.top = SHADOW_EXTENT;
+sunLight.shadow.camera.bottom = -SHADOW_EXTENT;
 sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
+scene.add(sunLight.target);
 
 // --- Core Systems ---
 const physics = new PhysicsWorld();
 const assetLoader = new AssetLoader();
 const hud = new HudOverlay();
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
 
-const house = new HouseEnvironment(scene, physics);
+function showToast(msg, isWarning = false, durationMs = 2600) {
+  if (!toastEl) return;
+  toastEl.textContent = msg;
+  toastEl.classList.toggle('warning', isWarning);
+  toastEl.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.add('hidden'), durationMs);
+}
+
+const lightPool = new InteriorLightPool(scene, 3);
 const outdoor = new OutdoorCity(scene, physics);
-const miniMap = new MiniMap(outdoor.buildingsMeta);
+const miniMap = new MiniMap();
+const entityManager = new WorldEntityManager(scene, physics, assetLoader, outdoor);
+const placement = new PlacementController(scene, camera, entityManager);
+const input = new InputController();
 
-// Place HP Victus Laptop on desk (desk top is at y=0.78, z=-2.2)
-const laptop = new HPVictusLaptop(
-  scene,
-  assetLoader,
-  new THREE.Vector3(0.45, house.deskTopY, -2.25),
-  -0.28
-);
-
-// Place Rubik's Cube on desk mat (left of laptop)
-const rubikStartPos = new THREE.Vector3(-0.34, house.deskTopY + 0.095, -2.02);
 const rubik = new RubiksCube(
   scene,
   physics,
-  rubikStartPos,
-  () => laptop.startTimer(),
-  () => laptop.stopTimer(true)
+  new THREE.Vector3(0.22, 0.875, -4.02),
+  () => entityManager.getPrimaryTimerDevice()?.startTimer(),
+  () => entityManager.getPrimaryTimerDevice()?.stopTimer(true)
 );
+
+const loadSource = entityManager.loadFromLocalStorageOrDefault(rubik);
+if (loadSource === 'localStorage') {
+  showToast('World dimuat dari penyimpanan lokal');
+}
 
 // --- Controls & Player State ---
 const controls = new PointerLockControls(camera, document.body);
-camera.lookAt(0, 1.05, -2.1);
+camera.lookAt(0, 1.05, -4.2);
+
+let sittingEntityId = null;
+let seatStandPos = new THREE.Vector3(0, 0, 0);
+let verticalVel = 0;
+let onGround = true;
 
 /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
 const openingIntro = new OpeningIntro(() => {
-  if (!rubikPlayMode) controls.lock();
+  if (input.mode === INPUT_MODES.EXPLORE && !buildPanel.isOpen) {
+    controls.lock();
+  }
 });
-
-const keys = new Set();
-let isSitting = false;
-let rubikPlayMode = false; // true = cursor unlocked for direct mouse drag on Rubik
-let verticalVel = 0;
-let onGround = true;
 
 // Raycasters
 const raycaster = new THREE.Raycaster();
@@ -156,59 +181,59 @@ let dragState = {
   triggeredLayerMove: false,
 };
 
-// Surface meshes for placing Rubik
-const getPlaceSurfaces = () => [house.group, outdoor.group];
+function standUpFromSeat() {
+  if (!sittingEntityId) return;
+  sittingEntityId = null;
+  camera.position.set(seatStandPos.x, eyeHeight, seatStandPos.z);
+  verticalVel = 0;
+  onGround = true;
+}
 
-function getHoveredTarget() {
-  if (rubikPlayMode) {
+function getHoveredTarget(maxDist = 4.5) {
+  if (input.mode === INPUT_MODES.RUBIK_PLAY) {
     raycaster.setFromCamera(mouseNDC, camera);
   } else {
     raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
   }
 
   const targets = [
-    ...house.interactables,
-    ...laptop.interactables,
+    ...entityManager.getInteractables(),
     ...(rubik.holdState === 'WORLD' ? rubik.pickables : []),
   ];
   const hits = raycaster.intersectObjects(targets, false);
-  if (hits.length === 0 || hits[0].distance > 3.6) return null;
+  if (hits.length === 0 || hits[0].distance > maxDist) return null;
   return hits[0];
 }
 
-function triggerEnvironmentInteract(type) {
-  if (type === 'door') {
-    house.toggleDoor();
-  } else if (type === 'lightSwitch') {
-    house.toggleLamp();
-  } else if (type === 'laptop') {
-    const seq = rubik.scramble(18);
-    laptop.setScramble(seq);
-  } else if (type === 'sofa') {
-    if (!isSitting) {
-      isSitting = true;
-      camera.position.copy(house.sofaSeatPos);
-      camera.lookAt(house.sofaLookTarget);
-    }
-  }
+function getHoveredEntity(maxDist = 8.0) {
+  const hit = getHoveredTarget(maxDist);
+  if (!hit) return null;
+  const entityId = hit.object?.userData?.entityId;
+  if (!entityId) return null;
+  return entityManager.getEntity(entityId);
 }
 
-function standUpFromSofa() {
-  if (!isSitting) return;
-  isSitting = false;
-  camera.position.set(
-    house.sofaStandPos.x,
-    eyeHeight,
-    house.sofaStandPos.z
-  );
-  verticalVel = 0;
-  onGround = true;
+function triggerScramble() {
+  const seq = rubik.scramble(18);
+  const timerDev = entityManager.getPrimaryTimerDevice();
+  if (timerDev) timerDev.setScramble(seq);
+  showToast('Rubik di-scramble & timer siap!');
+}
+
+function triggerResetRubik() {
+  rubik.resetSolved();
+  const timerDev = entityManager.getPrimaryTimerDevice();
+  if (timerDev) timerDev.resetToIdle();
+  showToast('Rubik di-reset');
 }
 
 function placeHeldRubik() {
   if (rubik.holdState !== 'HELD') return;
   raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
-  const hits = raycaster.intersectObjects(getPlaceSurfaces(), true);
+  const hits = raycaster.intersectObjects(
+    entityManager.getRaycastMeshesForRubikPlacement(),
+    false
+  );
 
   let placed = false;
   for (const hit of hits) {
@@ -225,7 +250,6 @@ function placeHeldRubik() {
   }
 
   if (!placed) {
-    // Fallback: place gently in front of player on ground/surface
     const forward = new THREE.Vector3();
     camera.getWorldDirection(forward);
     forward.y = 0;
@@ -236,7 +260,8 @@ function placeHeldRubik() {
     rubik.placeAt(dropPoint, new THREE.Vector3(0, 1, 0));
   }
 
-  rubikPlayMode = false;
+  input.setMode(INPUT_MODES.EXPLORE);
+  entityManager.saveToLocalStorage(rubik);
 }
 
 function throwHeldRubik() {
@@ -245,10 +270,193 @@ function throwHeldRubik() {
   camera.getWorldDirection(forward);
   const origin = camera.position.clone().addScaledVector(forward, 0.55);
   rubik.throwFrom(origin, forward, 10.5);
-  rubikPlayMode = false;
+  input.setMode(INPUT_MODES.EXPLORE);
 }
 
+function handleInteract() {
+  const hit = getHoveredTarget(4.0);
+  const hitType = hit?.object?.userData?.interactType;
+  const entityId = hit?.object?.userData?.entityId;
+  const entity = entityId ? entityManager.getEntity(entityId) : null;
+
+  if (sittingEntityId && (!hitType || hitType === 'seat')) {
+    standUpFromSeat();
+    return;
+  }
+
+  if (hitType === 'door' && entity?.toggleDoor) {
+    entity.toggleDoor();
+    entityManager.saveToLocalStorage(rubik);
+    return;
+  }
+
+  if (hitType === 'lightSwitch' && entity?.toggleLamp) {
+    entity.toggleLamp();
+    entityManager.saveToLocalStorage(rubik);
+    return;
+  }
+
+  if (hitType === 'workstation') {
+    triggerScramble();
+    return;
+  }
+
+  if (hitType === 'seat' && entity?.getSeatPose) {
+    const pose = entity.getSeatPose();
+    sittingEntityId = entity.id;
+    seatStandPos.copy(pose.standPos);
+    camera.position.copy(pose.seatPos);
+    camera.lookAt(pose.lookTarget);
+    return;
+  }
+
+  if (rubik.holdState === 'HELD') {
+    placeHeldRubik();
+    return;
+  }
+
+  if (hitType === 'rubik') {
+    rubik.pickUp();
+    input.setMode(INPUT_MODES.RUBIK_PLAY);
+    if (controls.isLocked) controls.unlock();
+  }
+}
+
+// --- Build Panel ---
+const buildPanel = new BuildPanel({
+  onVisibilityChange: (open) => {
+    if (open && controls.isLocked) {
+      controls.unlock();
+    }
+  },
+  onSelectType: (type) => {
+    if (rubik.holdState === 'HELD') {
+      showToast('Letakkan Rubik terlebih dahulu sebelum membangun!', true);
+      return;
+    }
+    if (sittingEntityId) standUpFromSeat();
+    if (placement.startAdd(type)) {
+      input.setMode(INPUT_MODES.BUILD_PLACE);
+      controls.lock();
+    }
+  },
+  onSave: () => {
+    const ok = entityManager.saveToLocalStorage(rubik);
+    showToast(ok ? 'World berhasil disimpan!' : 'Gagal menyimpan world', !ok);
+  },
+  onExport: () => {
+    entityManager.exportJSON(rubik);
+    showToast('Snapshot JSON diunduh');
+  },
+  onImport: async (file) => {
+    try {
+      standUpFromSeat();
+      await entityManager.importJSONFile(file, rubik);
+      showToast('World JSON berhasil dimuat!');
+    } catch (err) {
+      showToast(`Gagal import: ${err.message}`, true);
+    }
+  },
+  onResetWorld: () => {
+    standUpFromSeat();
+    entityManager.resetToDefault(rubik);
+    showToast('World dikembalikan ke default');
+  },
+});
+
 // --- Input Listeners ---
+input.bind({
+  isIntroActive: () => openingIntro.isActive,
+  onTab: (mode) => {
+    if (rubik.holdState !== 'HELD') return;
+    if (mode === INPUT_MODES.RUBIK_PLAY) {
+      input.setMode(INPUT_MODES.EXPLORE);
+      controls.lock();
+    } else if (mode === INPUT_MODES.EXPLORE) {
+      input.setMode(INPUT_MODES.RUBIK_PLAY);
+      if (controls.isLocked) controls.unlock();
+    }
+  },
+  onEscape: (mode) => {
+    if (miniMap.fullMapOpen) {
+      miniMap.setFullMapOpen(false);
+      return;
+    }
+    if (buildPanel.isOpen) {
+      buildPanel.close();
+      return;
+    }
+    if (mode === INPUT_MODES.BUILD_PLACE) {
+      placement.cancel();
+      input.setMode(INPUT_MODES.EXPLORE);
+      return;
+    }
+    if (mode === INPUT_MODES.RUBIK_PLAY) {
+      input.setMode(INPUT_MODES.EXPLORE);
+    }
+  },
+  onSpace: () => {
+    if (sittingEntityId) standUpFromSeat();
+  },
+  onInteract: handleInteract,
+  onRubikNotation: (notation) => rubik.enqueueNotation(notation),
+  onScramble: triggerScramble,
+  onResetRubik: triggerResetRubik,
+  onThrowRubik: throwHeldRubik,
+  onToggleBuildPanel: () => {
+    if (input.mode === INPUT_MODES.BUILD_PLACE) {
+      placement.cancel();
+      input.setMode(INPUT_MODES.EXPLORE);
+    }
+    miniMap.setFullMapOpen(false);
+    buildPanel.toggle();
+  },
+  onMoveHovered: () => {
+    if (rubik.holdState === 'HELD') {
+      showToast('Letakkan Rubik terlebih dahulu untuk memindah objek!', true);
+      return;
+    }
+    const entity = getHoveredEntity(10.0);
+    if (!entity) {
+      showToast('Arahkan crosshair ke objek untuk dipindahkan');
+      return;
+    }
+    if (sittingEntityId === entity.id) standUpFromSeat();
+    if (placement.startMove(entity)) {
+      input.setMode(INPUT_MODES.BUILD_PLACE);
+      controls.lock();
+    }
+  },
+  onDeleteHovered: () => {
+    const entity = getHoveredEntity(10.0);
+    if (!entity) return;
+    const res = entityManager.requestRemoveEntity(entity.id);
+    if (res.status === 'confirm') {
+      showToast(
+        `Berisi ${res.childCount} objek — tekan Delete lagi untuk hapus semua`,
+        true,
+        3500
+      );
+    } else if (res.status === 'deleted') {
+      if (sittingEntityId && res.removedIds.includes(sittingEntityId)) {
+        standUpFromSeat();
+      }
+      entityManager.saveToLocalStorage(rubik);
+      showToast(`Objek "${entity.id}" dihapus`);
+    }
+  },
+  onRotateBuild: (dir, shiftHeld) => placement.rotateStep(dir, shiftHeld),
+  onCancelBuild: () => {
+    placement.cancel();
+    input.setMode(INPUT_MODES.EXPLORE);
+  },
+  onToggleFullMap: () => {
+    buildPanel.close();
+    const open = miniMap.toggleFullMap();
+    if (open && controls.isLocked) controls.unlock();
+  },
+});
+
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
@@ -258,109 +466,36 @@ window.addEventListener('resize', () => {
 // Prevent context menu on right-drag cube inspection
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
-window.addEventListener('keydown', (e) => {
-  /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
-  if (openingIntro.isActive) return;
-
-  if (e.code === 'Tab') {
-    e.preventDefault();
-    if (rubik.holdState === 'HELD') {
-      rubikPlayMode = !rubikPlayMode;
-      if (rubikPlayMode) {
-        if (controls.isLocked) controls.unlock();
-      } else {
-        controls.lock();
-      }
-    }
-    return;
-  }
-
-  keys.add(e.code);
-
-  /* AIFIX - perbaiki agar pintu buka dan tutupnya jangan di hold */
-  if (e.repeat) return;
-
-  if (e.code === 'Space' && isSitting) {
-    standUpFromSofa();
-    return;
-  }
-
-  if (e.code === 'KeyE') {
-    const hit = getHoveredTarget();
-    const hitType = hit?.object?.userData?.interactType;
-
-    if (isSitting && (!hitType || hitType === 'sofa')) {
-      standUpFromSofa();
-      return;
-    }
-
-    if (hitType && hitType !== 'rubik') {
-      triggerEnvironmentInteract(hitType);
-      return;
-    }
-
-    if (rubik.holdState === 'HELD') {
-      placeHeldRubik();
-      return;
-    }
-
-    if (hitType === 'rubik') {
-      rubik.pickUp();
-      rubikPlayMode = true;
-      if (controls.isLocked) controls.unlock();
-    }
-  }
-
-  if ((e.code === 'KeyG' || e.code === 'KeyQ') && rubik.holdState === 'HELD') {
-    throwHeldRubik();
-  }
-
-  if (e.code === 'KeyX') {
-    const seq = rubik.scramble(18);
-    laptop.setScramble(seq);
-  }
-});
-
-// Clean separate keyboard handler for Rubik notation vs Reset so nothing conflicts
-window.addEventListener('keydown', (e) => {
-  if (openingIntro.isActive || e.repeat) return;
-
-  /* AIMOD - ganti keybind notasi rubiknya buat gesernya jadi pakai keyboard dengan huruf => RLFBUD */
-  if (e.code === 'Backspace' || e.code === 'KeyC') {
-    rubik.resetSolved();
-    laptop.resetToIdle();
-    return;
-  }
-
-  if (rubik.holdState === 'HELD') {
-    const prime = e.shiftKey ? "'" : '';
-    /* AIMOD - ganti keybind notasi rubiknya buat gesernya jadi pakai keyboard dengan huruf => RLFBUD */
-    const map = {
-      KeyR: 'R',
-      KeyL: 'L',
-      KeyF: 'F',
-      KeyB: 'B',
-      KeyU: 'U',
-      KeyD: 'D',
-    };
-    if (map[e.code]) {
-      rubik.enqueueNotation(map[e.code] + prime);
-    }
-  }
-});
-
-window.addEventListener('keyup', (e) => {
-  keys.delete(e.code);
-});
-
 canvas.addEventListener('mousedown', (e) => {
   /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
-  if (openingIntro.isActive) return;
+  if (openingIntro.isActive || buildPanel.isOpen || miniMap.fullMapOpen) return;
 
   mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
   mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
-  if (rubikPlayMode && rubik.holdState === 'HELD') {
+  if (input.mode === INPUT_MODES.BUILD_PLACE) {
+    if (e.button === 0) {
+      const result = placement.confirm();
+      if (result) {
+        input.setMode(INPUT_MODES.EXPLORE);
+        entityManager.saveToLocalStorage(rubik);
+        showToast(
+          result.mode === 'add'
+            ? `Berhasil menempatkan ${result.entity.id}`
+            : `Berhasil memindahkan ${result.entity.id}`
+        );
+      } else {
+        showToast('Posisi tidak valid (permukaan harus datar & sesuai)', true);
+      }
+    } else if (e.button === 2) {
+      placement.cancel();
+      input.setMode(INPUT_MODES.EXPLORE);
+      showToast('Penempatan dibatalkan');
+    }
+    return;
+  }
+
+  if (input.mode === INPUT_MODES.RUBIK_PLAY && rubik.holdState === 'HELD') {
     if (e.button === 0) {
       raycaster.setFromCamera(mouseNDC, camera);
       const hits = raycaster.intersectObjects(rubik.pickables, false);
@@ -393,32 +528,20 @@ canvas.addEventListener('mousedown', (e) => {
     return;
   }
 
-  // Not in rubikPlayMode:
   if (!controls.isLocked) {
-    // Check if clicking directly on Rubik on table before locking
     raycaster.setFromCamera(mouseNDC, camera);
     const rubikHits = raycaster.intersectObjects(rubik.pickables, false);
     if (rubikHits.length > 0 && rubikHits[0].distance < 3.6 && rubik.holdState === 'WORLD') {
       rubik.pickUp();
-      rubikPlayMode = true;
+      input.setMode(INPUT_MODES.RUBIK_PLAY);
       return;
     }
     controls.lock();
     return;
   }
 
-  // Pointer is locked: left-click interacts with Rubik or world object
   if (e.button === 0) {
-    const hit = getHoveredTarget();
-    if (!hit) return;
-    const type = hit.object.userData.interactType;
-    if (type === 'rubik' && rubik.holdState === 'WORLD') {
-      rubik.pickUp();
-      rubikPlayMode = true;
-      controls.unlock();
-    } else if (type && type !== 'rubik') {
-      triggerEnvironmentInteract(type);
-    }
+    handleInteract();
   } else if (e.button === 2 && rubik.holdState === 'HELD') {
     throwHeldRubik();
   }
@@ -428,7 +551,9 @@ window.addEventListener('mousemove', (e) => {
   mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
   mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
-  if (!dragState.active || !rubikPlayMode || rubik.holdState !== 'HELD') return;
+  if (!dragState.active || input.mode !== INPUT_MODES.RUBIK_PLAY || rubik.holdState !== 'HELD') {
+    return;
+  }
 
   if (dragState.button === 2) {
     const dx = e.clientX - dragState.lastX;
@@ -462,9 +587,10 @@ const moveRightVec = new THREE.Vector3();
 
 function updatePlayerMovement(dt) {
   /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
-  if (isSitting || openingIntro.isActive) return;
+  if (sittingEntityId || openingIntro.isActive || buildPanel.isOpen || miniMap.fullMapOpen) return;
 
-  const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 6.2 : 3.8;
+  const keys = input.keys;
+  const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 6.8 : 4.0;
 
   camera.getWorldDirection(moveForwardVec);
   moveForwardVec.y = 0;
@@ -474,7 +600,7 @@ function updatePlayerMovement(dt) {
 
   const move = new THREE.Vector3();
   /* AIMOD - ganti keybind notasi rubiknya buat gesernya jadi pakai keyboard dengan huruf => RLFBUD */
-  const allowWASD = !(rubikPlayMode && rubik.holdState === 'HELD');
+  const allowWASD = input.mode !== INPUT_MODES.RUBIK_PLAY;
   if ((allowWASD && keys.has('KeyW')) || keys.has('ArrowUp')) move.add(moveForwardVec);
   if ((allowWASD && keys.has('KeyS')) || keys.has('ArrowDown')) move.sub(moveForwardVec);
   if ((allowWASD && keys.has('KeyD')) || keys.has('ArrowRight')) move.add(moveRightVec);
@@ -487,7 +613,7 @@ function updatePlayerMovement(dt) {
   }
 
   // Jump & Gravity
-  if (keys.has('Space') && onGround && (controls.isLocked || rubikPlayMode)) {
+  if (keys.has('Space') && onGround && (controls.isLocked || input.mode === INPUT_MODES.RUBIK_PLAY)) {
     verticalVel = 5.4;
     onGround = false;
   }
@@ -506,47 +632,78 @@ function updatePlayerMovement(dt) {
   physics.resolvePlayerHorizontal(camera.position, 0.36, footY, 1.7);
 }
 
+function updateSunShadowFollow() {
+  const snapX = Math.round(camera.position.x / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+  const snapZ = Math.round(camera.position.z / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+  sunLight.target.position.set(snapX, 0, snapZ);
+  sunLight.position.set(
+    snapX + sunDirOffset.x,
+    sunDirOffset.y,
+    snapZ + sunDirOffset.z
+  );
+  sunLight.target.updateMatrixWorld();
+}
+
 function updateHUD() {
-  if (rubikPlayMode && rubik.holdState === 'HELD') {
+  if (input.mode === INPUT_MODES.RUBIK_PLAY && rubik.holdState === 'HELD') {
     hud.setCrosshairVisible(false);
     hud.setPrompt('', false);
-    hud.setModeBadge('Mode Main Rubik (Kursor Bebas) • Tekan Tab untuk Jalan');
+    hud.setModeBadge('Mode Main Rubik • [Tab] Kembali Jalan');
     /* AIMOD - ganti keybind notasi rubiknya buat gesernya jadi pakai keyboard dengan huruf => RLFBUD */
     hud.setControls([
       ['Drag Kiri', 'Putar Sisi'],
       ['Drag Kanan', 'Putar Kubus'],
       ['R L F B U D', 'Notasi (+Shift)'],
       ['X', 'Scramble'],
-      ['Backspace / C', 'Reset'],
+      ['C / Bksp', 'Reset'],
       ['E', 'Letakkan'],
       ['G', 'Lempar'],
-      ['Tab', 'Mode Jalan'],
+      ['Tab', 'Jalan'],
     ]);
     return;
   }
 
-  hud.setCrosshairVisible(true);
+  if (input.mode === INPUT_MODES.BUILD_PLACE && placement.spec) {
+    hud.setCrosshairVisible(true);
+    const status = placement.valid ? 'Posisi Valid — Klik Kiri untuk Taruh' : 'Permukaan tidak valid';
+    hud.setPrompt(`${placement.spec.label}: ${status}`, placement.valid);
+    hud.setModeBadge(`Build Mode: ${placement.mode === 'add' ? 'Tambah' : 'Pindah'} ${placement.spec.label}`);
+    hud.setControls([
+      ['WASD', 'Jalan'],
+      ['R / Scroll', `Putar ${placement.spec.defaultRotSnapDeg}° (+Shift ${placement.spec.altRotSnapDeg}°)`],
+      ['Klik Kiri', 'Taruh'],
+      ['Klik Kanan / Q', 'Batal'],
+    ]);
+    return;
+  }
 
-  if (isSitting) {
-    hud.setModeBadge('Duduk di Sofa • Tekan E atau Space untuk berdiri');
+  hud.setCrosshairVisible(!buildPanel.isOpen && !miniMap.fullMapOpen);
+
+  if (sittingEntityId) {
+    hud.setModeBadge('Sedang Duduk • Tekan [E] atau [Space] untuk berdiri');
   } else if (controls.isLocked) {
     hud.setModeBadge(
       rubik.holdState === 'HELD'
-        ? 'Membawa Rubik • Tekan Tab untuk putar dengan mouse'
-        : 'Mode Eksplorasi'
+        ? 'Membawa Rubik • [Tab] Main • [E] Letakkan'
+        : 'Mode Eksplorasi • [B] Build • [N] Map'
     );
   } else {
-    hud.setModeBadge('Klik layar untuk melihat sekitar • Klik Rubik untuk main');
+    hud.setModeBadge('Klik layar untuk melihat sekitar • [B] Build • [N] Map');
   }
 
-  const hit = getHoveredTarget();
+  const hit = !buildPanel.isOpen && !miniMap.fullMapOpen ? getHoveredTarget(4.5) : null;
   if (hit) {
     const type = hit.object.userData.interactType;
+    const entity = hit.object.userData.entityId
+      ? entityManager.getEntity(hit.object.userData.entityId)
+      : null;
+
     if (type === 'rubik' && rubik.holdState === 'WORLD') {
       /* AIMOD - lalu perbaiki teks buat klik object kan harus pakai keyboard huruf E kecuali mau diubah konsepnya pakai click */
       hud.setPrompt('[Klik / E] Pegang & Mainkan Rubik', true);
-    } else if (type && type !== 'rubik') {
-      hud.setPrompt(house.getPromptForType(type), true);
+    } else if (entity && entity.getPrompt) {
+      const p = entity.getPrompt(type);
+      hud.setPrompt(p, Boolean(p));
     } else {
       hud.setPrompt('', false);
     }
@@ -554,24 +711,16 @@ function updateHUD() {
     hud.setPrompt('', false);
   }
 
-  if (rubik.holdState === 'HELD') {
-    hud.setControls([
-      ['WASD', 'Jalan'],
-      ['Tab', 'Main Rubik (Drag & RLFBUD)'],
-      ['E', 'Letakkan / Interaksi'],
-      ['Klik Kanan / G', 'Lempar Rubik'],
-      ['X', 'Scramble'],
-    ]);
-  } else {
-    /* AIMOD - lalu perbaiki teks buat klik object kan harus pakai keyboard huruf E kecuali mau diubah konsepnya pakai click */
-    hud.setControls([
-      ['WASD', 'Jalan'],
-      ['Shift', 'Lari'],
-      ['Space', 'Lompat'],
-      ['Klik / E (Rubik)', 'Ambil & Main'],
-      ['E / Klik (Objek)', 'Interaksi (Pintu/Saklar/Sofa/Laptop)'],
-    ]);
-  }
+  /* AIMOD - lalu perbaiki teks buat klik object kan harus pakai keyboard huruf E kecuali mau diubah konsepnya pakai click */
+  hud.setControls([
+    ['WASD', 'Jalan'],
+    ['Shift', 'Lari'],
+    ['E / Klik', 'Interaksi'],
+    ['B', 'Build Panel'],
+    ['F', 'Pindah'],
+    ['Del', 'Hapus'],
+    ['N', 'Full Map'],
+  ]);
 }
 
 // --- Main Animation Loop ---
@@ -585,14 +734,16 @@ function animate() {
 
   updatePlayerMovement(dt);
   physics.step(dt);
-  house.update(dt);
+  entityManager.update(dt, elapsed);
   outdoor.update(elapsed);
-  laptop.update(dt);
-  rubik.update(dt, camera, rubikPlayMode);
+  lightPool.update(dt, camera.position, entityManager.getHouses());
+  placement.update();
+  rubik.update(dt, camera, input.mode === INPUT_MODES.RUBIK_PLAY);
+  updateSunShadowFollow();
 
   camera.getWorldDirection(camDir);
   const yaw = Math.atan2(-camDir.x, -camDir.z);
-  miniMap.update(camera.position, yaw, rubik.root.position, house.doorOpen);
+  miniMap.update(camera.position, yaw, rubik.root.position, entityManager.getAllEntities());
 
   updateHUD();
   renderer.render(scene, camera);

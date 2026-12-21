@@ -29,8 +29,27 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   assetsInclude: ['**/*.fbx', '**/*.glb', '**/*.gltf'],
+  build: {
+    target: 'esnext',
+  },
+  optimizeDeps: {
+    esbuildOptions: {
+      target: 'esnext',
+    },
+  },
   server: {
+    host: true,
     port: 5173,
     open: false,
+    proxy: {
+      '/ws': {
+        target: 'http://127.0.0.1:3001',
+        ws: true,
+      },
+      '/vnc': {
+        target: 'http://127.0.0.1:3001',
+        ws: true,
+      },
+    },
   },
 });
