@@ -109,6 +109,46 @@ untuk model hp victus gamingnya sudah saya masukkan di folder yaa. -->
       <div id="build-body" class="build-body"></div>
     </div>
 
+    <!-- Workstation PC_FOCUS Top Bar -->
+    <div id="vnc-config-bar" class="vnc-config-bar hidden">
+      <div class="vnc-bar-group">
+        <button id="vnc-mode-cstimer" class="vnc-btn active" type="button">csTimer</button>
+        <button id="vnc-mode-vnc" class="vnc-btn" type="button">VNC</button>
+        <input id="vnc-label-input" class="vnc-input vnc-input-label" type="text" placeholder="Label PC" />
+      </div>
+
+      <div id="vnc-cstimer-actions" class="vnc-bar-group">
+        <button id="vnc-scramble-btn" class="vnc-btn accent" type="button">Scramble Rubik</button>
+        <button id="vnc-reset-btn" class="vnc-btn" type="button">Reset Timer</button>
+      </div>
+
+      <div id="vnc-fields" class="vnc-bar-group hidden">
+        <select id="vnc-preset-select" class="vnc-input vnc-select">
+          <option value="">Custom Host:Port</option>
+        </select>
+        <input id="vnc-host-input" class="vnc-input vnc-input-host" type="text" placeholder="127.0.0.1" />
+        <input id="vnc-port-input" class="vnc-input vnc-input-port" type="number" min="1" max="65535" placeholder="5900" />
+        <input id="vnc-pass-input" class="vnc-input vnc-input-pass" type="password" placeholder="Password (tab)" />
+        <button id="vnc-connect-btn" class="vnc-btn accent" type="button">Connect</button>
+        <span id="vnc-status-badge" class="vnc-status-badge">Disconnected</span>
+      </div>
+
+      <div class="vnc-bar-group">
+        <button id="vnc-move-btn" class="vnc-btn" type="button">Move</button>
+        <button id="vnc-remove-btn" class="vnc-btn danger" type="button">Remove</button>
+        <button id="vnc-exit-btn" class="vnc-btn" type="button">Esc • Keluar</button>
+      </div>
+    </div>
+
+    <!-- Hybrid 2D Interactive VNC Focus Stage -->
+    <div id="vnc-focus-stage" class="vnc-focus-stage hidden">
+      <div id="vnc-focus-mount" class="vnc-focus-mount"></div>
+      <div id="vnc-focus-hint" class="vnc-focus-hint">Interaktif • [Esc] Keluar</div>
+    </div>
+
+    <!-- Hidden Offscreen Dock for Background/Peeking noVNC Sessions -->
+    <div id="vnc-offscreen-dock" class="vnc-offscreen-dock" aria-hidden="true"></div>
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

@@ -5,13 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "server": "node server/index.js",
     "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@novnc/novnc": "^1.7.0",
     "animejs": "^5.0.1",
     "cannon-es": "^0.20.0",
-    "three": "^0.172.0"
+    "three": "^0.172.0",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "vite": "^6.0.7"

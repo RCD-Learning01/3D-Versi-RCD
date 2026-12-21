@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import { BaseEntity } from './BaseEntity.js';
 
+const _tmpScreenPos = new THREE.Vector3();
+const _tmpScreenQuat = new THREE.Quaternion();
+const _tmpScreenNormal = new THREE.Vector3();
+
 /**
  * Shared base class for interactive computer workstations (`laptop_victus`, `desktop_pc`).
- * Provides a live offscreen 2D CanvasTexture rendering the csTimer UI.
+ * Supports both local csTimer stopwatch rendering and live noVNC framebuffer blitting.
  */
 export class WorkstationBase extends BaseEntity {
   constructor(config, physics) {
@@ -32,21 +36,143 @@ export class WorkstationBase extends BaseEntity {
     this.screenTexture.colorSpace = THREE.SRGBColorSpace;
     this.screenMesh = null;
 
-    this._redrawScreen();
+    if (this.props.mode === 'vnc') {
+      this.drawVncStatus('VNC IDLE', `${this.props.vnc.host}:${this.props.vnc.port} • Tekan [E] untuk Connect`);
+    } else {
+      this._redrawScreen();
+    }
+  }
+
+  setMode(mode) {
+    this.props.mode = mode === 'vnc' ? 'vnc' : 'cstimer';
+    if (this.props.mode === 'cstimer') {
+      this._redrawScreen();
+    } else {
+      const targetDesc = this.props.vnc.targetId
+        ? `Preset: ${this.props.vnc.targetId}`
+        : `${this.props.vnc.host}:${this.props.vnc.port}`;
+      this.drawVncStatus('VNC STANDBY', `${targetDesc} • Klik Connect`);
+    }
+  }
+
+  setLabel(label) {
+    this.props.label = (label || 'Workstation').trim();
+    if (this.props.mode === 'cstimer') {
+      this._redrawScreen();
+    }
+  }
+
+  setVncConfig(patch) {
+    this.props.vnc = {
+      ...this.props.vnc,
+      ...patch,
+    };
+    if (this.props.mode === 'cstimer') {
+      this._redrawScreen();
+    }
+  }
+
+  /**
+   * Computes a comfortable camera position and look-at target directly facing the screen.
+   */
+  getFocusCameraPose() {
+    this.group.updateMatrixWorld(true);
+    const targetObj = this.screenMesh || this.group;
+    targetObj.getWorldPosition(_tmpScreenPos);
+    targetObj.getWorldQuaternion(_tmpScreenQuat);
+
+    _tmpScreenNormal.set(0, 0, 1).applyQuaternion(_tmpScreenQuat).normalize();
+    const dist = this.type === 'laptop_victus' ? 0.52 : 0.72;
+    const camPos = _tmpScreenPos
+      .clone()
+      .addScaledVector(_tmpScreenNormal, dist)
+      .add(new THREE.Vector3(0, 0.04, 0));
+
+    return {
+      camPos,
+      lookTarget: _tmpScreenPos.clone(),
+    };
+  }
+
+  /**
+   * Draws a status screen onto the 3D monitor/laptop texture when in VNC mode.
+   */
+  drawVncStatus(statusTitle, detailText = '', accentColor = '#38bdf8') {
+    const ctx = this.screenCtx;
+    const w = this.screenCanvas.width;
+    const h = this.screenCanvas.height;
+
+    ctx.fillStyle = '#0b1120';
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, 0, w, 58);
+
+    ctx.fillStyle = accentColor;
+    ctx.font = 'bold 16px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(`VNC • ${this.props.label.toUpperCase()}`, 18, 35);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '13px monospace';
+    ctx.textAlign = 'right';
+    const endpoint = this.props.vnc.targetId
+      ? `preset:${this.props.vnc.targetId}`
+      : `${this.props.vnc.host}:${this.props.vnc.port}`;
+    ctx.fillText(endpoint, w - 18, 35);
+
+    ctx.fillStyle = accentColor;
+    ctx.font = 'bold 34px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(statusTitle, w / 2, h / 2 - 8);
+
+    if (detailText) {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '16px monospace';
+      ctx.fillText(detailText, w / 2, h / 2 + 34, w - 48);
+    }
+
+    this.screenTexture.needsUpdate = true;
+  }
+
+  /**
+   * Copies the current frame from an active noVNC `<canvas>` onto the 3D screen texture.
+   */
+  blitExternalCanvas(srcCanvas) {
+    if (!srcCanvas || srcCanvas.width === 0 || srcCanvas.height === 0) return;
+    const ctx = this.screenCtx;
+    const dstW = this.screenCanvas.width;
+    const dstH = this.screenCanvas.height;
+
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, dstW, dstH);
+
+    const scale = Math.min(dstW / srcCanvas.width, dstH / srcCanvas.height);
+    const drawW = srcCanvas.width * scale;
+    const drawH = srcCanvas.height * scale;
+    const dx = (dstW - drawW) / 2;
+    const dy = (dstH - drawH) / 2;
+
+    try {
+      ctx.drawImage(srcCanvas, dx, dy, drawW, drawH);
+      this.screenTexture.needsUpdate = true;
+    } catch {
+      // Ignore transient drawImage errors while remote framebuffer resizes
+    }
   }
 
   setScramble(scrambleStr) {
     this.scrambleText = scrambleStr;
     this.timerState = 'READY';
     this.elapsedMs = 0;
-    this._redrawScreen();
+    if (this.props.mode === 'cstimer') this._redrawScreen();
   }
 
   startTimer() {
     if (this.timerState === 'RUNNING') return;
     this.elapsedMs = 0;
     this.timerState = 'RUNNING';
-    this._redrawScreen();
+    if (this.props.mode === 'cstimer') this._redrawScreen();
   }
 
   stopTimer(solved = true) {
@@ -56,13 +182,13 @@ export class WorkstationBase extends BaseEntity {
       this.history.unshift((this.elapsedMs / 1000).toFixed(2));
       if (this.history.length > 5) this.history.pop();
     }
-    this._redrawScreen();
+    if (this.props.mode === 'cstimer') this._redrawScreen();
   }
 
   resetToIdle() {
     this.timerState = 'IDLE';
     this.elapsedMs = 0;
-    this._redrawScreen();
+    if (this.props.mode === 'cstimer') this._redrawScreen();
   }
 
   update(dt) {
@@ -155,14 +281,15 @@ export class WorkstationBase extends BaseEntity {
     const histText =
       this.history.length > 0
         ? this.history.map((t, i) => `#${i + 1} ${t}s`).join('   ')
-        : 'Tekan [E] / Klik untuk Scramble baru';
+        : 'Tekan [E] / Klik untuk Fokus PC • [X] Scramble';
     ctx.fillText(histText, 34, 354, w - 68);
 
     this.screenTexture.needsUpdate = true;
   }
 
   getPrompt() {
-    return `[E] / Klik: Scramble (${this.props.label}) • [F] Pindah • [Del] Hapus`;
+    const modeTag = this.props.mode === 'vnc' ? 'VNC' : 'csTimer';
+    return `[E] / Klik: Fokus ${this.props.label} (${modeTag}) • [F] Pindah • [Del] Hapus`;
   }
 
   dispose() {

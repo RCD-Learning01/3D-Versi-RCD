@@ -437,3 +437,158 @@ body {
   color: #94a3b8;
   line-height: 1.35;
 }
+
+.vnc-config-bar {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  max-width: calc(100vw - 24px);
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.92);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.vnc-config-bar.hidden,
+.vnc-bar-group.hidden,
+.vnc-focus-stage.hidden {
+  display: none;
+}
+
+.vnc-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vnc-btn {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vnc-btn:hover {
+  background: rgba(51, 65, 85, 0.95);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.vnc-btn.active,
+.vnc-btn.accent {
+  background: rgba(2, 132, 199, 0.85);
+  border-color: rgba(56, 189, 248, 0.75);
+  color: #ffffff;
+}
+
+.vnc-btn.danger:hover {
+  background: rgba(185, 28, 28, 0.85);
+  border-color: rgba(248, 113, 113, 0.75);
+}
+
+.vnc-input {
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(2, 6, 23, 0.75);
+  color: #f8fafc;
+  font-size: 12px;
+  outline: none;
+  user-select: text;
+}
+
+.vnc-input:focus {
+  border-color: #38bdf8;
+}
+
+.vnc-input:disabled {
+  opacity: 0.45;
+}
+
+.vnc-input-label {
+  width: 118px;
+}
+
+.vnc-select {
+  width: 165px;
+}
+
+.vnc-input-host {
+  width: 115px;
+}
+
+.vnc-input-port {
+  width: 68px;
+}
+
+.vnc-input-pass {
+  width: 105px;
+}
+
+.vnc-status-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.vnc-focus-stage {
+  position: fixed;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(86vw, 1080px);
+  height: min(76vh, 680px);
+  z-index: 42;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0b1120;
+  border: 2px solid rgba(56, 189, 248, 0.5);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+}
+
+.vnc-focus-mount {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.vnc-rfb-container {
+  width: 100%;
+  height: 100%;
+}
+
+.vnc-focus-hint {
+  padding: 5px 12px;
+  font-size: 11px;
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.94);
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  text-align: center;
+}
+
+.vnc-offscreen-dock {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  width: 640px;
+  height: 400px;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}

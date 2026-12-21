@@ -41,12 +41,14 @@ import { InteriorLightPool } from './core/InteriorLightPool.js';
 import { WorldEntityManager } from './core/WorldEntityManager.js';
 import { PlacementController } from './core/PlacementController.js';
 import { InputController, INPUT_MODES } from './core/InputController.js';
+import { VncDisplayController } from './core/VncDisplayController.js';
 import { WORLD_CONFIG } from './world/WorldConfig.js';
 import { OutdoorCity } from './world/OutdoorCity.js';
 import { MiniMap } from './world/MiniMap.js';
 import { RubiksCube } from './entities/RubiksCube.js';
 import { HudOverlay } from './ui/HudOverlay.js';
 import { BuildPanel } from './ui/BuildPanel.js';
+import { VncConfigBar } from './ui/VncConfigBar.js';
 /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
 import { OpeningIntro } from './ui/OpeningIntro.js';
 
@@ -134,6 +136,15 @@ const miniMap = new MiniMap();
 const entityManager = new WorldEntityManager(scene, physics, assetLoader, outdoor);
 const placement = new PlacementController(scene, camera, entityManager);
 const input = new InputController();
+let vncConfigBar = null;
+const vncController = new VncDisplayController({
+  onStatusChange: (entityId, status) => {
+    vncConfigBar?.updateStatus(entityId, status);
+    if (focusedWorkstation?.id === entityId && status === 'connected') {
+      vncController.setFocusedWorkstation(focusedWorkstation);
+    }
+  },
+});
 
 const rubik = new RubiksCube(
   scene,
@@ -154,6 +165,11 @@ camera.lookAt(0, 1.05, -4.2);
 
 let sittingEntityId = null;
 let seatStandPos = new THREE.Vector3(0, 0, 0);
+let focusedWorkstation = null;
+let savedFocusCamPos = new THREE.Vector3();
+let savedFocusCamQuat = new THREE.Quaternion();
+let focusTargetCamPos = new THREE.Vector3();
+let focusTargetLookAt = new THREE.Vector3();
 let verticalVel = 0;
 let onGround = true;
 
@@ -296,8 +312,8 @@ function handleInteract() {
     return;
   }
 
-  if (hitType === 'workstation') {
-    triggerScramble();
+  if (hitType === 'workstation' && entity) {
+    enterPcFocus(entity);
     return;
   }
 
@@ -321,6 +337,84 @@ function handleInteract() {
     if (controls.isLocked) controls.unlock();
   }
 }
+
+function enterPcFocus(workstation) {
+  if (!workstation) return;
+  if (sittingEntityId) standUpFromSeat();
+  buildPanel.close();
+  miniMap.setFullMapOpen(false);
+
+  savedFocusCamPos.copy(camera.position);
+  savedFocusCamQuat.copy(camera.quaternion);
+
+  const pose = workstation.getFocusCameraPose();
+  focusTargetCamPos.copy(pose.camPos);
+  focusTargetLookAt.copy(pose.lookTarget);
+
+  focusedWorkstation = workstation;
+  input.setMode(INPUT_MODES.PC_FOCUS);
+  if (controls.isLocked) controls.unlock();
+
+  vncConfigBar.open(workstation, vncController.getSessionPassword(workstation.id));
+  vncController.setFocusedWorkstation(workstation);
+}
+
+function exitPcFocus({ restoreCamera = true } = {}) {
+  if (!focusedWorkstation) return;
+  focusedWorkstation = null;
+  vncConfigBar.close();
+  vncController.setFocusedWorkstation(null);
+
+  if (restoreCamera) {
+    camera.position.copy(savedFocusCamPos);
+    camera.quaternion.copy(savedFocusCamQuat);
+  }
+  input.setMode(INPUT_MODES.EXPLORE);
+}
+
+vncConfigBar = new VncConfigBar({
+  getStatus: (id) => vncController.getStatus(id),
+  onConfigChanged: () => {
+    entityManager.saveToLocalStorage(rubik);
+  },
+  onModeSwitched: (entity, mode) => {
+    if (mode === 'cstimer') {
+      vncController.disconnect(entity.id, { manual: true, redraw: false });
+      vncController.setFocusedWorkstation(null);
+    } else {
+      vncController.setFocusedWorkstation(entity);
+    }
+  },
+  onConnect: (entity, password) => {
+    vncController.clearManualDisconnect(entity.id);
+    vncController.connect(entity, { password, interactive: true });
+    entityManager.saveToLocalStorage(rubik);
+  },
+  onDisconnect: (entity) => {
+    vncController.disconnect(entity.id, { manual: true, redraw: true });
+  },
+  onScramble: triggerScramble,
+  onResetRubik: triggerResetRubik,
+  onMove: (entity) => {
+    if (!entity) return;
+    exitPcFocus({ restoreCamera: true });
+    if (placement.startMove(entity)) {
+      input.setMode(INPUT_MODES.BUILD_PLACE);
+      controls.lock();
+    }
+  },
+  onRemove: (entity) => {
+    if (!entity) return;
+    exitPcFocus({ restoreCamera: true });
+    const res = entityManager.requestRemoveEntity(entity.id, { force: true });
+    if (res.status === 'deleted') {
+      for (const removedId of res.removedIds) vncController.onEntityRemoved(removedId);
+      entityManager.saveToLocalStorage(rubik);
+      showToast(`Workstation "${entity.id}" dihapus`);
+    }
+  },
+  onExit: () => exitPcFocus({ restoreCamera: true }),
+});
 
 // --- Build Panel ---
 const buildPanel = new BuildPanel({
@@ -391,6 +485,10 @@ input.bind({
       input.setMode(INPUT_MODES.EXPLORE);
       return;
     }
+    if (mode === INPUT_MODES.PC_FOCUS) {
+      exitPcFocus({ restoreCamera: true });
+      return;
+    }
     if (mode === INPUT_MODES.RUBIK_PLAY) {
       input.setMode(INPUT_MODES.EXPLORE);
     }
@@ -438,6 +536,9 @@ input.bind({
         3500
       );
     } else if (res.status === 'deleted') {
+      for (const removedId of res.removedIds) {
+        vncController.onEntityRemoved(removedId);
+      }
       if (sittingEntityId && res.removedIds.includes(sittingEntityId)) {
         standUpFromSeat();
       }
@@ -468,7 +569,14 @@ window.addEventListener('contextmenu', (e) => e.preventDefault());
 
 canvas.addEventListener('mousedown', (e) => {
   /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
-  if (openingIntro.isActive || buildPanel.isOpen || miniMap.fullMapOpen) return;
+  if (
+    openingIntro.isActive ||
+    buildPanel.isOpen ||
+    miniMap.fullMapOpen ||
+    input.mode === INPUT_MODES.PC_FOCUS
+  ) {
+    return;
+  }
 
   mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
   mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
@@ -587,7 +695,15 @@ const moveRightVec = new THREE.Vector3();
 
 function updatePlayerMovement(dt) {
   /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
-  if (sittingEntityId || openingIntro.isActive || buildPanel.isOpen || miniMap.fullMapOpen) return;
+  if (
+    sittingEntityId ||
+    openingIntro.isActive ||
+    buildPanel.isOpen ||
+    miniMap.fullMapOpen ||
+    input.mode === INPUT_MODES.PC_FOCUS
+  ) {
+    return;
+  }
 
   const keys = input.keys;
   const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 6.8 : 4.0;
@@ -645,6 +761,17 @@ function updateSunShadowFollow() {
 }
 
 function updateHUD() {
+  if (input.mode === INPUT_MODES.PC_FOCUS && focusedWorkstation) {
+    hud.setCrosshairVisible(false);
+    hud.setPrompt('', false);
+    hud.setModeBadge(`PC Focus: ${focusedWorkstation.props.label} • [Esc] Keluar`);
+    hud.setControls([
+      ['Bar Atas', 'Atur csTimer / VNC'],
+      ['Esc', 'Keluar PC Focus'],
+    ]);
+    return;
+  }
+
   if (input.mode === INPUT_MODES.RUBIK_PLAY && rubik.holdState === 'HELD') {
     hud.setCrosshairVisible(false);
     hud.setPrompt('', false);
@@ -733,10 +860,15 @@ function animate() {
   const elapsed = clock.elapsedTime;
 
   updatePlayerMovement(dt);
+  if (input.mode === INPUT_MODES.PC_FOCUS && focusedWorkstation) {
+    camera.position.lerp(focusTargetCamPos, Math.min(1, dt * 10));
+    camera.lookAt(focusTargetLookAt);
+  }
   physics.step(dt);
   entityManager.update(dt, elapsed);
   outdoor.update(elapsed);
   lightPool.update(dt, camera.position, entityManager.getHouses());
+  vncController.update(dt, camera, entityManager.getWorkstations());
   placement.update();
   rubik.update(dt, camera, input.mode === INPUT_MODES.RUBIK_PLAY);
   updateSunShadowFollow();

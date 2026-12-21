@@ -1,0 +1,22 @@
+{
+  "targets": [
+    {
+      "id": "local-5900",
+      "label": "Localhost VNC #1 (:5900)",
+      "host": "127.0.0.1",
+      "port": 5900
+    },
+    {
+      "id": "local-5901",
+      "label": "Localhost VNC #2 (:5901)",
+      "host": "127.0.0.1",
+      "port": 5901
+    },
+    {
+      "id": "lab-linux-1",
+      "label": "Lab Linux #1 (192.168.1.25:5900)",
+      "host": "192.168.1.25",
+      "port": 5900
+    }
+  ]
+}
