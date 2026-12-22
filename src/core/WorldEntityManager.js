@@ -432,6 +432,22 @@ export class WorldEntityManager {
           snapshot.rubik.quaternion[2],
           snapshot.rubik.quaternion[3]
         );
+        /* AI FIX - When player A is currently holding a rubik
+        When another player (take player B) is snatching the rubik
+        The snatching player will be unable to move and the rubik's behavior is weird
+        Ensure smoothness between individuals rubik wielding alterization
+
+        PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+        rubik.root.quaternion.set(
+          snapshot.rubik.quaternion[0],
+          snapshot.rubik.quaternion[1],
+          snapshot.rubik.quaternion[2],
+          snapshot.rubik.quaternion[3]
+        );
+        rubik.applyRemotePose(
+          [rubik.root.position.x, rubik.root.position.y, rubik.root.position.z],
+          snapshot.rubik.quaternion
+        );
       }
     }
 

@@ -166,11 +166,17 @@ export class NetworkManager {
     return this.send({ type: 'pc:unlock', entityId });
   }
 
-  claimRubik() {
-    return this.send({ type: 'rubik:claim' });
+  /* AI MOD - When player A is currently holding a rubik
+  When another player (take player B) is snatching the rubik
+  The snatching player will be unable to move and the rubik's behavior is weird
+  Ensure smoothness between individuals rubik wielding alterization
+
+  PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+  claimRubik(holdState = 'HELD', claimSeq = null) {
+    return this.send({ type: 'rubik:claim', holdState, claimSeq });
   }
 
-  sendRubikPose(pos, quat, holdState = 'WORLD', force = false) {
+  sendRubikPose(pos, quat, holdState = 'WORLD', force = false, epoch = null) {
     const now = performance.now();
     if (!force && now - this._lastRubikPoseSentAt < 50) return; // 20 Hz
     this._lastRubikPoseSentAt = now;
@@ -188,6 +194,7 @@ export class NetworkManager {
         Number(quat.w.toFixed(4)),
       ],
       holdState,
+      epoch,
     });
   }
 
