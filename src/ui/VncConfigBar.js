@@ -77,6 +77,12 @@ export class VncConfigBar {
 
     this.hostInput?.addEventListener('change', syncHostPort);
     this.portInput?.addEventListener('change', syncHostPort);
+    // AIGEN - padahal mah di json gpp sih save aja password-nya biar tiap player juga bisa langsung konek gitu secara seamless, lagian itu kan servernya tuh dari container docker, dan itu password-nya punyanya si vnc server, gimana? jadi gimana biar password bisa di save ke servernya juga? seperti IP addres dan port-nya saat ini
+    this.passInput?.addEventListener('change', () => {
+      if (!this.entity) return;
+      this.entity.setVncConfig({ password: this.passInput.value || '' });
+      this.callbacks.onConfigChanged?.(this.entity);
+    });
 
     this.connectBtn?.addEventListener('click', () => {
       if (!this.entity) return;
@@ -88,7 +94,8 @@ export class VncConfigBar {
         const host = this.hostInput?.value.trim() || '127.0.0.1';
         const port = Number(this.portInput?.value) || 5900;
         const password = this.passInput?.value || '';
-        this.entity.setVncConfig({ targetId, host, port });
+        // AIGEN - padahal mah di json gpp sih save aja password-nya biar tiap player juga bisa langsung konek gitu secara seamless, lagian itu kan servernya tuh dari container docker, dan itu password-nya punyanya si vnc server, gimana? jadi gimana biar password bisa di save ke servernya juga? seperti IP addres dan port-nya saat ini
+        this.entity.setVncConfig({ targetId, host, port, password });
         this.callbacks.onConnect?.(this.entity, password);
       }
     });
@@ -181,7 +188,8 @@ export class VncConfigBar {
     if (this.labelInput) this.labelInput.value = entity.props.label || '';
     if (this.hostInput) this.hostInput.value = entity.props.vnc?.host || '127.0.0.1';
     if (this.portInput) this.portInput.value = String(entity.props.vnc?.port || 5900);
-    if (this.passInput) this.passInput.value = savedPassword || '';
+    // AIGEN - padahal mah di json gpp sih save aja password-nya biar tiap player juga bisa langsung konek gitu secara seamless, lagian itu kan servernya tuh dari container docker, dan itu password-nya punyanya si vnc server, gimana? jadi gimana biar password bisa di save ke servernya juga? seperti IP addres dan port-nya saat ini
+    if (this.passInput) this.passInput.value = savedPassword || entity.props.vnc?.password || '';
     this._renderPresetOptions();
     this._renderState();
     // AIGEN - itu cara nge-hide dan un-hide HUD opsi koneksi setelah berhasil tersambung (atau sebelum tersambung juga kayaknya perlu fitur Hide dan Unhide HUD opsi koneksinya sih) ke VNC gimana? emang belum ada kah? soalnya jujur aja itu agak ngalangin si HUD opsi koneksinya, saat komputer sedang di focused. kalo memang belum ada fiturnya, bisa langsung di-implementasikan aja

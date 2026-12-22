@@ -85,7 +85,8 @@ export class VncDisplayController {
     }
 
     const wsUrl = this._buildProxyWsUrl(entity.props.vnc || {});
-    const storedPass = this.getSessionPassword(entity.id);
+    // AIGEN - padahal mah di json gpp sih save aja password-nya biar tiap player juga bisa langsung konek gitu secara seamless, lagian itu kan servernya tuh dari container docker, dan itu password-nya punyanya si vnc server, gimana? jadi gimana biar password bisa di save ke servernya juga? seperti IP addres dan port-nya saat ini
+    const storedPass = this.getSessionPassword(entity.id) || entity.props?.vnc?.password || '';
 
     const session = {
       entity,
@@ -140,7 +141,8 @@ export class VncDisplayController {
           this.focusStage?.classList.add('hidden');
         }
         if (!clean) {
-          this._failedUntil.set(entity.id, performance.now() + 8000);
+          // AIGEN - padahal mah di json gpp sih save aja password-nya biar tiap player juga bisa langsung konek gitu secara seamless, lagian itu kan servernya tuh dari container docker, dan itu password-nya punyanya si vnc server, gimana? jadi gimana biar password bisa di save ke servernya juga? seperti IP addres dan port-nya saat ini
+          this._failedUntil.set(entity.id, performance.now() + 60000);
         }
 
         if (entity.props?.mode === 'vnc') {
@@ -155,12 +157,14 @@ export class VncDisplayController {
 
       rfb.addEventListener('credentialsrequired', () => {
         if (this.sessions.get(entity.id) !== session) return;
-        const pass = this.getSessionPassword(entity.id);
+        // AIGEN - padahal mah di json gpp sih save aja password-nya biar tiap player juga bisa langsung konek gitu secara seamless, lagian itu kan servernya tuh dari container docker, dan itu password-nya punyanya si vnc server, gimana? jadi gimana biar password bisa di save ke servernya juga? seperti IP addres dan port-nya saat ini
+        const pass = this.getSessionPassword(entity.id) || entity.props?.vnc?.password || '';
         if (pass) {
           rfb.sendCredentials({ password: pass });
         } else {
           session.status = 'auth_required';
           this._lastStatus.set(entity.id, 'auth_required');
+          this._failedUntil.set(entity.id, Infinity);
           entity.drawVncStatus(
             'PASSWORD REQUIRED',
             'Masukkan password VNC di VncConfigBar',
@@ -174,6 +178,7 @@ export class VncDisplayController {
         if (this.sessions.get(entity.id) !== session) return;
         session.status = 'auth_failed';
         this._lastStatus.set(entity.id, 'auth_failed');
+        this._failedUntil.set(entity.id, Infinity);
         entity.drawVncStatus(
           'AUTH FAILED',
           e?.detail?.reason || 'Password VNC salah',
@@ -304,6 +309,10 @@ export class VncDisplayController {
       return;
     }
     const nextEndpoint = this._buildProxyWsUrl(entity.props.vnc || {});
+    // AIGEN - padahal mah di json gpp sih save aja password-nya biar tiap player juga bisa langsung konek gitu secara seamless, lagian itu kan servernya tuh dari container docker, dan itu password-nya punyanya si vnc server, gimana? jadi gimana biar password bisa di save ke servernya juga? seperti IP addres dan port-nya saat ini
+    if (typeof entity.props?.vnc?.password === 'string' && entity.props.vnc.password) {
+      this.setSessionPassword(entity.id, entity.props.vnc.password);
+    }
     if (session && session.endpoint !== nextEndpoint) {
       const wasFocused = this.focusedId === entity.id;
       const wasInteractive = Boolean(session.rfb && !session.rfb.viewOnly);

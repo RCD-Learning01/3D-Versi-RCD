@@ -29,12 +29,9 @@ const ALLOWED_ENTITY_TYPES = new Set([
   'car_honda_civic',
 ]);
 
+// AIGEN - padahal mah di json gpp sih save aja password-nya biar tiap player juga bisa langsung konek gitu secara seamless, lagian itu kan servernya tuh dari container docker, dan itu password-nya punyanya si vnc server, gimana? jadi gimana biar password bisa di save ke servernya juga? seperti IP addres dan port-nya saat ini
 function sanitizeEntityProps(props = {}) {
-  const clean = JSON.parse(JSON.stringify(props || {}));
-  if (clean.vnc && 'password' in clean.vnc) {
-    delete clean.vnc.password;
-  }
-  return clean;
+  return JSON.parse(JSON.stringify(props || {}));
 }
 
 function sendJson(ws, payload) {

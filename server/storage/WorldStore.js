@@ -17,18 +17,11 @@ function delay(ms) {
 }
 
 /**
- * Strips sensitive fields (such as accidental plaintext VNC passwords)
- * before persisting world state to disk.
+ * Normalizes world metadata before persisting world state to disk.
  */
+// AIGEN - padahal mah di json gpp sih save aja password-nya biar tiap player juga bisa langsung konek gitu secara seamless, lagian itu kan servernya tuh dari container docker, dan itu password-nya punyanya si vnc server, gimana? jadi gimana biar password bisa di save ke servernya juga? seperti IP addres dan port-nya saat ini
 export function sanitizeWorldState(state) {
   const clone = JSON.parse(JSON.stringify(state));
-  if (Array.isArray(clone.entities)) {
-    for (const ent of clone.entities) {
-      if (ent?.props?.vnc && 'password' in ent.props.vnc) {
-        delete ent.props.vnc.password;
-      }
-    }
-  }
   clone.schemaVersion = 1;
   clone.updatedAt = new Date().toISOString();
   return clone;
