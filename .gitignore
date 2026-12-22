@@ -5,3 +5,4 @@ dist/
 server/data/world.json
 server/data/backups/
 server/data/*.tmp
+plan/
