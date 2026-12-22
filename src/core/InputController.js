@@ -103,6 +103,8 @@ export class InputController {
       if (this.mode === INPUT_MODES.DRIVING) {
         if (e.code === 'KeyE') {
           this._handlers.onInteract?.();
+        } else if (e.code === 'KeyP') {
+          this._handlers.onToggleHandbrake?.();
         } else if (e.code === 'KeyN') {
           this._handlers.onToggleFullMap?.();
         }

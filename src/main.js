@@ -1019,6 +1019,12 @@ input.bind({
       13.0
     );
   },
+  /* AIMOD - perbaiki logika handbrake menjadi on secara default, dan berubah menjadi off hanya dari input pengguna */
+  onToggleHandbrake: () => {
+    if (!drivingEntityId) return;
+    const vehicle = entityManager.getEntity(drivingEntityId);
+    vehicle?.toggleHandbrake?.();
+  },
   onCancelBuild: () => {
     placement.cancel();
     input.setMode(INPUT_MODES.EXPLORE);
@@ -1290,14 +1296,20 @@ function updateSunShadowFollow() {
 function updateHUD() {
   /* AIGEN - Buatkan implementasi kendaraan yang bisa digunakan pemain */
   if (input.mode === INPUT_MODES.DRIVING && drivingEntityId) {
+    const vehicle = entityManager.getEntity(drivingEntityId);
+    const handbrakeOn = Boolean(vehicle?.handbrakeActive);
     hud.setCrosshairVisible(false);
     hud.setPrompt('', false);
-    hud.setModeBadge('Mengemudi Honda Civic • [E] Keluar');
+    hud.setModeBadge(
+      handbrakeOn
+        ? 'Mengemudi Honda Civic • (P) ON! • [E] Keluar'
+        : 'Mengemudi Honda Civic • [E] Keluar'
+    );
     hud.setControls([
-      ['W', 'Maju'],
-      ['S', 'Rem / Mundur'],
-      ['A / D', 'Belok'],
-      ['P', 'Handbrake'],
+      ['W', 'Maju', input.keys.has('KeyW')],
+      ['S', 'Rem / Mundur', input.keys.has('KeyS')],
+      ['A / D', 'Belok', input.keys.has('KeyA') || input.keys.has('KeyD')],
+      ['P', 'Handbrake', handbrakeOn],
       ['Klik Kanan+Drag', 'Orbit Kamera'],
       ['Scroll', 'Zoom'],
       ['E', 'Keluar'],

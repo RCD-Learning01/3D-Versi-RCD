@@ -16,9 +16,19 @@ import { ENTITY_TYPES, WORLD_CONFIG } from '../world/WorldConfig.js';
 import { AssetLoader } from '../core/AssetLoader.js';
 
 const _tmpProbe = new THREE.Vector3();
+const _tmpProbeB = new THREE.Vector3();
 const _tmpBox = new THREE.Box3();
 const _tmpSize = new THREE.Vector3();
 const _tmpCenter = new THREE.Vector3();
+const _activeVehicles = new Set();
+
+function isActiveVehicleOwner(ownerId) {
+  if (!ownerId) return false;
+  for (const v of _activeVehicles) {
+    if (v.id === ownerId) return true;
+  }
+  return false;
+}
 
 // Exact triangle indices verified from Honda Civic Type R FL5.glb (Civic mesh prim 0, Car_Main):
 // - DRL: L-shaped top + outer vertical edge of front headlights (left & right)
@@ -142,9 +152,16 @@ export class HondaCivicEntity extends BaseEntity {
     // Driving physics state
     this.speed = 0; // m/s along local +Z
     this.steerAngle = 0; // rad (+ = left / +X, - = right / -X)
-    this.handbrakeActive = false;
+    // Handbrake defaults ON when spawned/unoccupied, locking front (FWD) wheels
+    this.handbrakeActive = true;
     this._frontWheelSpin = 0;
     this._rearWheelSpin = 0;
+
+    // Dynamic impact / knockback state (horizontal bounce & shove only)
+    this.knockX = 0; // world-space bounce / shove velocity (m/s)
+    this.knockZ = 0;
+    this.angularVel = 0; // yaw spin velocity from off-center hits (rad/s)
+    this._impactCooldown = 0;
 
     // Vehicle tuning
     this.maxForwardSpeed = 18.0;
@@ -193,20 +210,39 @@ export class HondaCivicEntity extends BaseEntity {
     this.group.position.fromArray(data.position || [0, 0, 0]);
     this.group.rotation.y = data.rotationY || 0;
 
+    _activeVehicles.add(this);
     this._loadModel();
+  }
+
+  dispose() {
+    _activeVehicles.delete(this);
+    super.dispose();
   }
 
   setGhostMode(active, valid = true) {
     this._ghostValid = valid;
+    if (active) {
+      this.speed = 0;
+      this.knockX = 0;
+      this.knockZ = 0;
+      this.angularVel = 0;
+    }
     super.setGhostMode(active, valid);
   }
 
   setDriven(active) {
     this._isDriven = active;
     if (!active) {
-      this.handbrakeActive = false;
+      // Auto-engage handbrake when player leaves the vehicle
+      this.handbrakeActive = true;
     }
     this._updateLights(null);
+  }
+
+  toggleHandbrake() {
+    this.handbrakeActive = !this.handbrakeActive;
+    this._updateLights(null);
+    return this.handbrakeActive;
   }
 
   _setupLights(modelRoot) {
@@ -323,13 +359,12 @@ export class HondaCivicEntity extends BaseEntity {
     const drlOn = this._isDriven;
     const isStopped = Math.abs(this.speed) <= 0.15;
     const holdingS = Boolean(keys?.has('KeyS'));
-    const holdingHandbrake = Boolean(keys?.has('KeyP'));
     const holdingW = Boolean(keys?.has('KeyW'));
-
-    // Lampu rem aktif saat user di dalam mobil dan mobil diam, menekan S, handbrake (P),
+    // Lampu rem aktif saat user di dalam mobil dan mobil diam, menekan S, handbrake (P) aktif,
     // atau menekan W untuk mengerem saat melaju mundur.
     const brakeOn =
-      this._isDriven && (isStopped || holdingS || holdingHandbrake || (holdingW && this.speed < -0.15));
+      this._isDriven &&
+      (isStopped || holdingS || this.handbrakeActive || (holdingW && this.speed < -0.15));
 
     // Lampu mundur putih hanya aktif saat user di dalam mobil dan mobil sedang mundur.
     const reverseOn = this._isDriven && this.speed < -0.15;
@@ -544,8 +579,7 @@ export class HondaCivicEntity extends BaseEntity {
     const brakeRev = keys.has('KeyS');
     const left = keys.has('KeyA');
     const right = keys.has('KeyD');
-    const handbrake = keys.has('KeyP');
-    this.handbrakeActive = handbrake;
+    const handbrake = this.handbrakeActive;
 
     // --- Steering (A = left = +angle, D = right = -angle) ---
     // Kecepatan & sudut belok setir menyesuaikan kecepatan mobil (semakin cepat -> semakin pelan/stabil)
@@ -603,18 +637,26 @@ export class HondaCivicEntity extends BaseEntity {
   }
 
   /**
-   * Called each frame by WorldEntityManager; coasts the car to a stop if player exited while rolling.
+   * Called each frame by WorldEntityManager; coasts/slides parked cars if rolling or hit.
    */
   update(dt) {
     if (this._isGhost || this._isDriven) return;
+    /* AIFIX - Perbaiki logika bounce pada kendaraan saat mengenai objek lain, saat ini kendaraan hanya berubah menjadi statis saat mengenai objek lain */
+    const hasMotion =
+      Math.abs(this.speed) > 0.01 ||
+      Math.abs(this.knockX) > 0.01 ||
+      Math.abs(this.knockZ) > 0.01 ||
+      Math.abs(this.angularVel) > 0.005;
 
-    // Smoothly return steering and coast down if still rolling after exit
-    const hadMotion = Math.abs(this.speed) > 0.01;
-    if (hadMotion) {
-      this.speed = this._moveToward(this.speed, 0, this.coastDrag * 1.4 * dt);
-      this._integrateMotion(dt, this.physics, false);
+    if (hasMotion) {
+      const decel = this.handbrakeActive ? this.handbrakeDecel : this.coastDrag * 1.4;
+      this.speed = this._moveToward(this.speed, 0, decel * dt);
+      this._integrateMotion(dt, this.physics, this.handbrakeActive);
     } else {
       this.speed = 0;
+      this.knockX = 0;
+      this.knockZ = 0;
+      this.angularVel = 0;
     }
 
     // Keep steering wheels synced even when stationary
@@ -623,59 +665,81 @@ export class HondaCivicEntity extends BaseEntity {
     }
   }
 
-  _integrateMotion(dt, physics, lockRearWheels) {
+  _integrateMotion(dt, physics, lockFrontWheels) {
+    if (this._impactCooldown > 0) this._impactCooldown -= dt;
+
     const oldX = this.group.position.x;
     const oldZ = this.group.position.z;
     const oldYaw = this.group.rotation.y;
 
-    // Bicycle kinematics:
-    // Forward is +Z, left is +X, +Y rotation turns +Z toward +X (left).
-    let yawDelta = 0;
+    // Bicycle kinematics + impact angular spin
     if (Math.abs(this.speed) > 0.05 && Math.abs(this.steerAngle) > 0.001) {
-      const angularVel = (this.speed / this.wheelbase) * Math.tan(this.steerAngle);
-      const driftBoost = lockRearWheels && Math.abs(this.speed) > 2.0 ? 1.45 : 1.0;
-      yawDelta = angularVel * driftBoost * dt;
-      this.group.rotation.y += yawDelta;
+      const steerAngVel = (this.speed / this.wheelbase) * Math.tan(this.steerAngle);
+      this.group.rotation.y += steerAngVel * dt;
     }
+    this.group.rotation.y += this.angularVel * dt;
 
     const yaw = this.group.rotation.y;
     const forwardX = Math.sin(yaw);
     const forwardZ = Math.cos(yaw);
 
-    this.group.position.x += forwardX * this.speed * dt;
-    this.group.position.z += forwardZ * this.speed * dt;
+    // Combine longitudinal engine speed + world-space knockback/recoil velocity
+    const totalVx = forwardX * this.speed + this.knockX;
+    const totalVz = forwardZ * this.speed + this.knockZ;
+    this.group.position.x += totalVx * dt;
+    this.group.position.z += totalVz * dt;
 
-    // World bounds clamp
+    // World bounds bounce
     const limit = WORLD_CONFIG.worldBound - 2.6;
-    let collided = false;
-    if (Math.abs(this.group.position.x) > limit) {
-      this.group.position.x = THREE.MathUtils.clamp(this.group.position.x, -limit, limit);
-      collided = true;
+    if (this.group.position.x > limit) {
+      this.group.position.x = limit;
+      this._applyStaticBounce(-1, 0, 1.2);
+    } else if (this.group.position.x < -limit) {
+      this.group.position.x = -limit;
+      this._applyStaticBounce(1, 0, 1.2);
     }
-    if (Math.abs(this.group.position.z) > limit) {
-      this.group.position.z = THREE.MathUtils.clamp(this.group.position.z, -limit, limit);
-      collided = true;
-    }
-
-    if (physics && this._resolveVehicleCollisions(physics)) {
-      collided = true;
-    }
-
-    if (collided) {
-      this.speed *= 0.25;
-      if (Math.abs(this.speed) < 0.25) this.speed = 0;
+    if (this.group.position.z > limit) {
+      this.group.position.z = limit;
+      this._applyStaticBounce(0, -1, 1.2);
+    } else if (this.group.position.z < -limit) {
+      this.group.position.z = -limit;
+      this._applyStaticBounce(0, 1, 1.2);
     }
 
-    // Actual displacement projected onto car forward axis drives tire rotation accurately
+    // Static world obstacles (trees, house walls, furniture, poles)
+    if (physics) {
+      this._resolveVehicleCollisions(physics);
+    }
+
+    // Dynamic vehicle-to-vehicle impulse collisions
+    this._resolveCarToCarCollisions();
+
+    // Decay knockback velocity & angular spin
+    const knockLen = Math.hypot(this.knockX, this.knockZ);
+    if (knockLen > 0.001) {
+      const decel = lockFrontWheels ? 17.0 : 13.5;
+      const nextLen = Math.max(0, knockLen - decel * dt);
+      const scale = nextLen / knockLen;
+      this.knockX *= scale;
+      this.knockZ *= scale;
+    } else {
+      this.knockX = 0;
+      this.knockZ = 0;
+    }
+
+    this.angularVel = this._moveToward(this.angularVel, 0, 10.5 * dt);
+
+    // Actual displacement projected onto car forward axis drives tire rotation accurately.
+    // Handbrake locks the front (FWD) wheels while rear wheels keep rolling freely (powerless).
     const dx = this.group.position.x - oldX;
     const dz = this.group.position.z - oldZ;
     const actualDist = dx * forwardX + dz * forwardZ;
 
     const wheelDelta = actualDist / Math.max(0.1, this.wheelRadius);
-    this._frontWheelSpin += wheelDelta;
-    if (!lockRearWheels) {
-      this._rearWheelSpin += wheelDelta;
+    if (!lockFrontWheels) {
+      this._frontWheelSpin += wheelDelta;
     }
+    this._rearWheelSpin += wheelDelta;
 
     // Apply steering to front wheel pivots & rolling spin to all wheels
     for (const pivot of this.frontSteerPivots) {
@@ -689,8 +753,49 @@ export class HondaCivicEntity extends BaseEntity {
     }
 
     // Sync world collider only when the car actually moved (avoids waking Rubik physics every frame)
-    if (Math.abs(dx) > 0.0005 || Math.abs(dz) > 0.0005 || Math.abs(this.group.rotation.y - oldYaw) > 0.0005) {
+    if (
+      Math.abs(dx) > 0.0005 ||
+      Math.abs(dz) > 0.0005 ||
+      Math.abs(this.group.rotation.y - oldYaw) > 0.0005
+    ) {
       this.syncColliders();
+    }
+  }
+
+  _applyStaticBounce(nx, nz, probeOffsetZ, hitOffsetX = 0, hitOffsetZ = 0) {
+    const yaw = this.group.rotation.y;
+    const fwdX = Math.sin(yaw);
+    const fwdZ = Math.cos(yaw);
+
+    const vx = fwdX * this.speed + this.knockX;
+    const vz = fwdZ * this.speed + this.knockZ;
+    const vn = vx * nx + vz * nz;
+    if (vn >= -0.05) return;
+
+    const impactSpeed = -vn;
+    const vtX = vx - vn * nx;
+    const vtZ = vz - vn * nz;
+
+    // Soft realistic recoil: gentle bounce back & damped glancing slide
+    const restitution = impactSpeed > 4.0 ? 0.16 : 0.08;
+    const slideKeep = 0.55;
+    const newVx = vtX * slideKeep - vn * restitution * nx;
+    const newVz = vtZ * slideKeep - vn * restitution * nz;
+
+    // Damp engine speed so player isn't glued forward into the obstacle
+    this.speed *= impactSpeed > 4.0 ? 0.12 : 0.3;
+    this.knockX = newVx - fwdX * this.speed;
+    this.knockZ = newVz - fwdZ * this.speed;
+
+    if (impactSpeed > 3.5 && this._impactCooldown <= 0) {
+      this._impactCooldown = 0.14;
+
+      // Subtle off-center yaw kick
+      const rX = fwdX * probeOffsetZ + hitOffsetX;
+      const rZ = fwdZ * probeOffsetZ + hitOffsetZ;
+      const crossY = rZ * nx - rX * nz;
+      const spinKick = THREE.MathUtils.clamp(crossY * impactSpeed * 0.035, -0.85, 0.85);
+      this.angularVel = THREE.MathUtils.clamp(this.angularVel + spinKick, -1.0, 1.0);
     }
   }
 
@@ -703,8 +808,6 @@ export class HondaCivicEntity extends BaseEntity {
     const minY = this.group.position.y + 0.1;
     const maxY = this.group.position.y + 1.45;
 
-    let hitAny = false;
-
     for (const oz of probeOffsetsZ) {
       _tmpProbe.set(
         this.group.position.x + sinY * oz,
@@ -714,6 +817,8 @@ export class HondaCivicEntity extends BaseEntity {
 
       for (const c of physics.playerColliders) {
         if (!c.enabled || c.ownerId === this.id) continue;
+        // Dynamic car-to-car collisions are handled separately in _resolveCarToCarCollisions
+        if (isActiveVehicleOwner(c.ownerId)) continue;
         if (maxY <= c.minY + 0.05 || minY >= c.maxY - 0.05) continue;
 
         const rx = _tmpProbe.x - c.cx;
@@ -753,17 +858,138 @@ export class HondaCivicEntity extends BaseEntity {
 
           const wx = plx * c.cosR + plz * c.sinR;
           const wz = -plx * c.sinR + plz * c.cosR;
+          const wLen = Math.hypot(wx, wz);
 
           this.group.position.x += wx;
           this.group.position.z += wz;
           _tmpProbe.x += wx;
           _tmpProbe.z += wz;
-          hitAny = true;
+
+          if (wLen > 0.0001) {
+            const nx = wx / wLen;
+            const nz = wz / wLen;
+            const contactOffX = -nx * radius;
+            const contactOffZ = -nz * radius;
+            this._applyStaticBounce(nx, nz, oz, contactOffX, contactOffZ);
+          }
         }
       }
     }
+  }
 
-    return hitAny;
+  _resolveCarToCarCollisions() {
+    const yawA = this.group.rotation.y;
+    const sinA = Math.sin(yawA);
+    const cosA = Math.cos(yawA);
+    const probeOffsetsZ = [1.2, -1.05];
+    const radius = 0.98;
+    const minDist = radius * 2;
+    const minDistSq = minDist * minDist;
+
+    for (const other of _activeVehicles) {
+      if (other === this || other._isGhost || this._isGhost) continue;
+      // Vertical clearance check so cars jumping cleanly over each other don't clip
+      if (
+        this.group.position.y + 1.35 <= other.group.position.y + 0.05 ||
+        this.group.position.y + 0.05 >= other.group.position.y + 1.35
+      ) {
+        continue;
+      }
+
+      const yawB = other.group.rotation.y;
+      const sinB = Math.sin(yawB);
+      const cosB = Math.cos(yawB);
+
+      let collided = false;
+      for (const ozA of probeOffsetsZ) {
+        for (const ozB of probeOffsetsZ) {
+          const ax = this.group.position.x + sinA * ozA;
+          const az = this.group.position.z + cosA * ozA;
+          _tmpProbeB.set(
+            other.group.position.x + sinB * ozB,
+            0,
+            other.group.position.z + cosB * ozB
+          );
+
+          const dx = ax - _tmpProbeB.x;
+          const dz = az - _tmpProbeB.z;
+          const distSq = dx * dx + dz * dz;
+          if (distSq >= minDistSq) continue;
+
+          const dist = Math.sqrt(distSq);
+          const nx = dist > 0.0001 ? dx / dist : sinA || 1;
+          const nz = dist > 0.0001 ? dz / dist : cosA || 0;
+          const overlap = minDist - dist;
+
+          // Separate both cars symmetrically so neither gets glued in place
+          const sep = overlap * 0.52;
+          this.group.position.x += nx * sep;
+          this.group.position.z += nz * sep;
+          other.group.position.x -= nx * sep;
+          other.group.position.z -= nz * sep;
+
+          // Total world velocities before impact
+          const vAx = sinA * this.speed + this.knockX;
+          const vAz = cosA * this.speed + this.knockZ;
+          const vBx = sinB * other.speed + other.knockX;
+          const vBz = cosB * other.speed + other.knockZ;
+
+          const relVn = (vAx - vBx) * nx + (vAz - vBz) * nz;
+          if (relVn < -0.05) {
+            const impactSpeed = -relVn;
+            const restitution = 0.18;
+            const impulse = (1 + restitution) * impactSpeed * 0.5;
+
+            const newVAx = vAx + nx * impulse;
+            const newVAz = vAz + nz * impulse;
+            const newVBx = vBx - nx * impulse;
+            const newVBz = vBz - nz * impulse;
+
+            // Split new velocity cleanly between forward speed and knockback vector
+            this.speed = THREE.MathUtils.clamp(
+              newVAx * sinA + newVAz * cosA,
+              -this.maxReverseSpeed,
+              this.maxForwardSpeed
+            );
+            this.knockX = newVAx - sinA * this.speed;
+            this.knockZ = newVAz - cosA * this.speed;
+
+            other.speed = THREE.MathUtils.clamp(
+              newVBx * sinB + newVBz * cosB,
+              -other.maxReverseSpeed,
+              other.maxForwardSpeed
+            );
+            other.knockX = newVBx - sinB * other.speed;
+            other.knockZ = newVBz - cosB * other.speed;
+
+            // Moderate off-center yaw spin on both cars
+            const rAX = sinA * ozA;
+            const rAZ = cosA * ozA;
+            const rBX = sinB * ozB;
+            const rBZ = cosB * ozB;
+            const torqueA = rAZ * nx - rAX * nz;
+            const torqueB = rBZ * -nx - rBX * -nz;
+
+            this.angularVel = THREE.MathUtils.clamp(
+              this.angularVel + torqueA * impactSpeed * 0.045,
+              -1.0,
+              1.0
+            );
+            other.angularVel = THREE.MathUtils.clamp(
+              other.angularVel + torqueB * impactSpeed * 0.05,
+              -1.0,
+              1.0
+            );
+          }
+
+          collided = true;
+        }
+      }
+
+      if (collided) {
+        other.syncColliders();
+      }
+    }
   }
 
   getChaseCameraPose(orbit = null) {

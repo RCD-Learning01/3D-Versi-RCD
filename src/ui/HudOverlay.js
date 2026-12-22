@@ -66,12 +66,12 @@ export class HudOverlay {
   }
 
   setControls(items) {
-    const key = items.map(([k, v]) => `${k}:${v}`).join('|');
+    const key = items.map(([k, v, active]) => `${k}:${v}:${active ? 1 : 0}`).join('|');
     if (key === this._lastControlsKey) return;
     this._lastControlsKey = key;
 
     this.controlsBarEl.innerHTML = items
-      .map(([k, v]) => `<span><b>${k}</b> ${v}</span>`)
+      .map(([k, v, active]) => `<span${active ? ' class="active"' : ''}><b>${k}</b> ${v}</span>`)
       .join('');
   }
 }
