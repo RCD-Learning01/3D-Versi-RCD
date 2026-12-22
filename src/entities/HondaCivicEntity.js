@@ -20,6 +20,92 @@ const _tmpBox = new THREE.Box3();
 const _tmpSize = new THREE.Vector3();
 const _tmpCenter = new THREE.Vector3();
 
+// Exact triangle indices verified from Honda Civic Type R FL5.glb (Civic mesh prim 0, Car_Main):
+// - DRL: L-shaped top + outer vertical edge of front headlights (left & right)
+// - Headlights: 3 main projector squares per side (left & right, kept OFF by default)
+// - Brake: upper & lower rear red taillight shells (left & right, 200 tris, 0 outliers)
+const DRL_TRI_SET = new Set([943, 944, 955, 956, 2162, 2163, 2174, 2175]);
+const HEADLIGHT_TRI_SET = new Set([
+  913, 914, 925, 926, 937, 938,
+  2132, 2133, 2144, 2145, 2156, 2157,
+]);
+const BRAKE_TRI_RANGES = [
+  [967, 1066],
+  [2186, 2285],
+];
+
+function isBrakeTri(triIdx) {
+  for (const [start, end] of BRAKE_TRI_RANGES) {
+    if (triIdx >= start && triIdx <= end) return true;
+  }
+  return false;
+}
+
+// Module-level shared split geometries & unlit base material (never disposed by single entity)
+let _sharedSplitCache = null;
+let _sharedReverseGeo = null;
+
+function getSharedSplitBodyAssets(sourceMesh) {
+  if (!_sharedSplitCache && sourceMesh?.geometry?.index) {
+    const srcGeo = sourceMesh.geometry;
+    const srcIdx = srcGeo.index.array;
+    const triCount = Math.floor(srcIdx.length / 3);
+
+    const bodyIdx = [];
+    const drlIdx = [];
+    const headlightIdx = [];
+    const brakeIdx = [];
+
+    for (let ti = 0; ti < triCount; ti++) {
+      const a = srcIdx[ti * 3];
+      const b = srcIdx[ti * 3 + 1];
+      const c = srcIdx[ti * 3 + 2];
+      if (DRL_TRI_SET.has(ti)) {
+        drlIdx.push(a, b, c);
+      } else if (HEADLIGHT_TRI_SET.has(ti)) {
+        headlightIdx.push(a, b, c);
+      } else if (isBrakeTri(ti)) {
+        brakeIdx.push(a, b, c);
+      } else {
+        bodyIdx.push(a, b, c);
+      }
+    }
+
+    const makeSubGeo = (indices) => {
+      const g = new THREE.BufferGeometry();
+      for (const attrName of Object.keys(srcGeo.attributes)) {
+        g.setAttribute(attrName, srcGeo.attributes[attrName]);
+      }
+      g.setIndex(indices);
+      return AssetLoader.markShared(g);
+    };
+
+    // Clone base Car_Main material and disable baked-in always-on emission map
+    // so all vehicle lights stay completely off when player is not driving.
+    const baseMat = sourceMesh.material.clone();
+    baseMat.emissive = new THREE.Color(0x000000);
+    baseMat.emissiveMap = null;
+    baseMat.emissiveIntensity = 0;
+    AssetLoader.markShared(baseMat);
+
+    _sharedSplitCache = {
+      bodyGeo: makeSubGeo(bodyIdx),
+      drlGeo: makeSubGeo(drlIdx),
+      headlightGeo: makeSubGeo(headlightIdx),
+      brakeGeo: makeSubGeo(brakeIdx),
+      baseBodyMat: baseMat,
+    };
+  }
+  return _sharedSplitCache;
+}
+
+function getSharedReverseGeometry() {
+  if (!_sharedReverseGeo) {
+    _sharedReverseGeo = AssetLoader.markShared(new THREE.BoxGeometry(0.15, 0.026, 0.008));
+  }
+  return _sharedReverseGeo;
+}
+
 /**
  * Drivable Honda Civic Type R FL5 entity loaded from GLB.
  * Local coordinate convention (verified from GLB):
@@ -84,6 +170,14 @@ export class HondaCivicEntity extends BaseEntity {
     this.frontSpinGroups = [];
     this.rearSpinGroups = [];
 
+    // Basic lighting system (all OFF when player is not in the car)
+    this._drlMat = null;
+    this._headlightMat = null;
+    this._brakeMat = null;
+    this._reverseMat = null;
+    this._reverseMeshes = [];
+    this._lightState = { drl: null, brake: null, reverse: null };
+
     // Body collider (synced with BaseEntity; blocks player on foot & Rubik)
     this.defineLocalCollider({
       x: 0,
@@ -112,6 +206,150 @@ export class HondaCivicEntity extends BaseEntity {
     if (!active) {
       this.handbrakeActive = false;
     }
+    this._updateLights(null);
+  }
+
+  _setupLights(modelRoot) {
+    const civicObj = modelRoot.getObjectByName('Civic');
+    if (!civicObj) return;
+
+    // Locate the Car_Main primitive mesh of the Civic body (not wheels, not glass)
+    let bodyMesh = null;
+    civicObj.traverse((child) => {
+      if (bodyMesh || !child.isMesh) return;
+      if (child.name.startsWith('Wheel_')) return;
+      if (child.material?.name === 'Car_Main') {
+        bodyMesh = child;
+      }
+    });
+    if (!bodyMesh) return;
+
+    const split = getSharedSplitBodyAssets(bodyMesh);
+    if (!split) return;
+
+    bodyMesh.geometry = split.bodyGeo;
+    bodyMesh.material = split.baseBodyMat;
+
+    // Per-instance light materials so multiple spawned cars have independent light states
+    this._drlMat = new THREE.MeshStandardMaterial({
+      color: 0x3b444f,
+      emissive: 0xffffff,
+      emissiveIntensity: 0,
+      roughness: 0.2,
+      metalness: 0.1,
+      side: THREE.DoubleSide,
+    });
+    // Main 3-projector headlights remain OFF by default (even when occupied) until toggle button is added
+    this._headlightMat = new THREE.MeshStandardMaterial({
+      color: 0x3b444f,
+      emissive: 0xffffff,
+      emissiveIntensity: 0,
+      roughness: 0.2,
+      metalness: 0.1,
+      side: THREE.DoubleSide,
+    });
+    this._brakeMat = new THREE.MeshStandardMaterial({
+      color: 0x5c0a10,
+      emissive: 0xff0d0d,
+      emissiveIntensity: 0,
+      roughness: 0.2,
+      metalness: 0.1,
+      side: THREE.DoubleSide,
+    });
+    this._reverseMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0xffffff,
+      emissiveIntensity: 3.0,
+      roughness: 0.15,
+      metalness: 0.0,
+    });
+
+    const drlMesh = new THREE.Mesh(split.drlGeo, this._drlMat);
+    drlMesh.name = 'Civic_DRL';
+    drlMesh.position.copy(bodyMesh.position);
+    drlMesh.quaternion.copy(bodyMesh.quaternion);
+    drlMesh.scale.copy(bodyMesh.scale);
+    this.registerInteractable(drlMesh, 'vehicle');
+    civicObj.add(drlMesh);
+
+    const headlightMesh = new THREE.Mesh(split.headlightGeo, this._headlightMat);
+    headlightMesh.name = 'Civic_Headlights';
+    headlightMesh.position.copy(bodyMesh.position);
+    headlightMesh.quaternion.copy(bodyMesh.quaternion);
+    headlightMesh.scale.copy(bodyMesh.scale);
+    this.registerInteractable(headlightMesh, 'vehicle');
+    civicObj.add(headlightMesh);
+
+    const brakeMesh = new THREE.Mesh(split.brakeGeo, this._brakeMat);
+    brakeMesh.name = 'Civic_BrakeLights';
+    brakeMesh.position.copy(bodyMesh.position);
+    brakeMesh.quaternion.copy(bodyMesh.quaternion);
+    brakeMesh.scale.copy(bodyMesh.scale);
+    this.registerInteractable(brakeMesh, 'vehicle');
+    civicObj.add(brakeMesh);
+
+    // Reverse lights placed inside the black gap between upper and lower rear lights (t601 / t1821).
+    // Build an explicit orthonormal basis from worldUp so the bar always stays strictly horizontal.
+    const revGeo = getSharedReverseGeometry();
+    const worldUp = new THREE.Vector3(0, 1, 0);
+    const gapNormal = new THREE.Vector3();
+    const gapRight = new THREE.Vector3();
+    const gapUp = new THREE.Vector3();
+    const basisMat = new THREE.Matrix4();
+    this._reverseMeshes = [];
+    for (const side of [1, -1]) {
+      const mesh = new THREE.Mesh(revGeo, this._reverseMat);
+      mesh.name = side > 0 ? 'Civic_Reverse_L' : 'Civic_Reverse_R';
+      gapNormal.set(side * 0.174, 0.153, -0.973).normalize();
+      gapRight.crossVectors(worldUp, gapNormal).normalize();
+      gapUp.crossVectors(gapNormal, gapRight).normalize();
+      basisMat.makeBasis(gapRight, gapUp, gapNormal);
+      // Centered cleanly between lower red bar (y<=0.888) and upper red bar (y>=0.941),
+      // offset +0.008 outward along the black gap surface normal.
+      mesh.position.set(side * 0.516, 0.915, -1.949);
+      mesh.quaternion.setFromRotationMatrix(basisMat);
+      mesh.visible = false;
+      this.registerInteractable(mesh, 'vehicle');
+      civicObj.add(mesh);
+      this._reverseMeshes.push(mesh);
+    }
+
+    // Force initial sync (all OFF unless player is already inside)
+    this._lightState = { drl: null, brake: null, reverse: null };
+    this._updateLights(null);
+  }
+
+  _updateLights(keys = null) {
+    const drlOn = this._isDriven;
+    const isStopped = Math.abs(this.speed) <= 0.15;
+    const holdingS = Boolean(keys?.has('KeyS'));
+    const holdingHandbrake = Boolean(keys?.has('KeyP'));
+    const holdingW = Boolean(keys?.has('KeyW'));
+
+    // Lampu rem aktif saat user di dalam mobil dan mobil diam, menekan S, handbrake (P),
+    // atau menekan W untuk mengerem saat melaju mundur.
+    const brakeOn =
+      this._isDriven && (isStopped || holdingS || holdingHandbrake || (holdingW && this.speed < -0.15));
+
+    // Lampu mundur putih hanya aktif saat user di dalam mobil dan mobil sedang mundur.
+    const reverseOn = this._isDriven && this.speed < -0.15;
+
+    if (this._drlMat && drlOn !== this._lightState.drl) {
+      this._lightState.drl = drlOn;
+      this._drlMat.color.setHex(drlOn ? 0xffffff : 0x3b444f);
+      this._drlMat.emissiveIntensity = drlOn ? 2.6 : 0;
+    }
+    if (this._brakeMat && brakeOn !== this._lightState.brake) {
+      this._lightState.brake = brakeOn;
+      this._brakeMat.color.setHex(brakeOn ? 0xff2222 : 0x5c0a10);
+      this._brakeMat.emissiveIntensity = brakeOn ? 3.0 : 0;
+    }
+    if (reverseOn !== this._lightState.reverse) {
+      this._lightState.reverse = reverseOn;
+      for (const m of this._reverseMeshes) {
+        m.visible = reverseOn;
+      }
+    }
   }
 
   async _loadModel() {
@@ -134,6 +372,7 @@ export class HondaCivicEntity extends BaseEntity {
       });
 
       this._setupWheelRigs(modelRoot);
+      this._setupLights(modelRoot);
 
       // Ground tires flush on y = 0
       modelRoot.updateMatrixWorld(true);
@@ -360,6 +599,7 @@ export class HondaCivicEntity extends BaseEntity {
     }
 
     this._integrateMotion(dt, physics, handbrake);
+    this._updateLights(keys);
   }
 
   /**
