@@ -182,6 +182,10 @@ export class VoiceManager {
     this._emitState();
   }
 
+  onConnect() {
+    this._emitState();
+  }
+
   onDisconnect() {
     for (const [peerId, entry] of this.peers.entries()) {
       this._cleanupPeerEntry(peerId, entry);
@@ -293,25 +297,40 @@ export class VoiceManager {
   }
 
   _attachRemoteStream(peerId, entry, stream) {
-    if (entry.remoteStream === stream) return;
+    if (entry.remoteStream === stream && entry.positionalAudio) return;
+    const isNewStream = entry.remoteStream !== stream;
     entry.remoteStream = stream;
 
-    // Chromium workaround: attach WebRTC MediaStream to a hidden muted <audio autoplay>
-    // element so the browser actively decodes audio frames into WebAudio PositionalAudio.
-    if (entry.sinkAudioEl?.parentNode) {
-      entry.sinkAudioEl.parentNode.removeChild(entry.sinkAudioEl);
+    if (isNewStream) {
+      // Chromium workaround: attach WebRTC MediaStream to a hidden muted <audio autoplay>
+      // element so the browser actively decodes audio frames into WebAudio PositionalAudio.
+      if (entry.sinkAudioEl?.parentNode) {
+        entry.sinkAudioEl.parentNode.removeChild(entry.sinkAudioEl);
+      }
+      const audioEl = document.createElement('audio');
+      audioEl.autoplay = true;
+      audioEl.muted = true;
+      audioEl.playsInline = true;
+      audioEl.srcObject = stream;
+      audioEl.play?.().catch(() => {});
+      this._sinkContainer.appendChild(audioEl);
+      entry.sinkAudioEl = audioEl;
+
+      try {
+        const ctx = this.listener.context;
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        src.connect(analyser);
+        entry.analyser = analyser;
+        entry.data = new Uint8Array(analyser.frequencyBinCount);
+      } catch {
+        entry.analyser = null;
+      }
     }
-    const audioEl = document.createElement('audio');
-    audioEl.autoplay = true;
-    audioEl.muted = true;
-    audioEl.playsInline = true;
-    audioEl.srcObject = stream;
-    audioEl.play?.().catch(() => {});
-    this._sinkContainer.appendChild(audioEl);
-    entry.sinkAudioEl = audioEl;
 
     const remotePlayer = this.getRemotePlayer?.(peerId);
-    if (remotePlayer?.audioAnchor) {
+    if (remotePlayer?.audioAnchor && (!entry.positionalAudio || isNewStream)) {
       if (entry.positionalAudio) {
         entry.positionalAudio.disconnect();
         entry.positionalAudio.parent?.remove(entry.positionalAudio);
@@ -326,18 +345,6 @@ export class VoiceManager {
       posAudio.setVolume(1.0);
       remotePlayer.audioAnchor.add(posAudio);
       entry.positionalAudio = posAudio;
-    }
-
-    try {
-      const ctx = this.listener.context;
-      const src = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      src.connect(analyser);
-      entry.analyser = analyser;
-      entry.data = new Uint8Array(analyser.frequencyBinCount);
-    } catch {
-      entry.analyser = null;
     }
   }
 

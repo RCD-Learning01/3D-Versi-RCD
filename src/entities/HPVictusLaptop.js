@@ -111,6 +111,8 @@ export class HPVictusLaptop extends WorkstationBase {
         this.assetLoader.loadFBX(laptopFbxUrl, urlModifier),
       ]);
 
+      if (this._disposed) return;
+
       fbx.traverse((child) => {
         if (child.isMesh) {
           child.castShadow = true;
@@ -141,9 +143,16 @@ export class HPVictusLaptop extends WorkstationBase {
 
       this.group.add(fbx);
       this._attachScreenPlane(scale, center);
+      if (this._isGhost) {
+        this.setGhostMode(true, this._ghostValid);
+      }
     } catch (err) {
+      if (this._disposed) return;
       console.warn('Gagal memuat Laptops.fbx, menggunakan fallback mesh:', err);
       this._buildFallbackLaptop();
+      if (this._isGhost) {
+        this.setGhostMode(true, this._ghostValid);
+      }
     }
   }
 

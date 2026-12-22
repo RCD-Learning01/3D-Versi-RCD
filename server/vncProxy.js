@@ -103,7 +103,14 @@ export function attachVncProxy(httpServer) {
   const activeCountByClient = new Map();
 
   function getClientKey(req) {
-    return normalizeIp(req.socket?.remoteAddress || 'unknown');
+    const directIp = normalizeIp(req.socket?.remoteAddress || 'unknown');
+    if (directIp === '127.0.0.1') {
+      const xff = req.headers?.['x-forwarded-for'];
+      if (typeof xff === 'string' && xff.trim()) {
+        return normalizeIp(xff.split(',')[0]);
+      }
+    }
+    return directIp;
   }
 
   function rejectUpgrade(socket, statusCode, message) {

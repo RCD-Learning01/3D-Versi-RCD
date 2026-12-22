@@ -92,6 +92,7 @@ export class ModularHouse extends BaseEntity {
     mesh.position.set(x, y, z);
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
+    mesh.userData.isOccluder = true;
     this.group.add(mesh);
 
     this.defineLocalCollider({ x, y, z, w, h, d, blocksPlayer: true, tag: 'wall' });
@@ -110,6 +111,7 @@ export class ModularHouse extends BaseEntity {
     });
     const glass = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), glassMat);
     glass.position.set(x, y, z);
+    glass.userData.isOccluder = true;
     this.group.add(glass);
 
     this.defineLocalCollider({
@@ -155,6 +157,7 @@ export class ModularHouse extends BaseEntity {
     ceiling.position.set(0, 3.72, 0);
     ceiling.castShadow = true;
     ceiling.receiveShadow = true;
+    ceiling.userData.isOccluder = true;
     this.group.add(ceiling);
 
     const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(11.55, 0.12, 10.55), trimMat);
@@ -334,6 +337,7 @@ export class ModularHouse extends BaseEntity {
     rug.position.set(-0.6, 0.02, 0.3);
     rug.receiveShadow = true;
     this.group.add(rug);
+    this.registerPlaceableSurface(rug, 'house_floor');
 
     const shelf = new THREE.Mesh(
       new THREE.BoxGeometry(0.55, 1.85, 1.6),

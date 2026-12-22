@@ -25,7 +25,10 @@ export class BaseEntity {
     this.placeableSurfaces = [];
     this._localColliders = [];
     this._isGhost = false;
+    this._ghostValid = true;
+    this._ghostMaterial = null;
     this._savedMaterials = null;
+    this._disposed = false;
   }
 
   registerInteractable(mesh, interactType, extra = {}) {
@@ -124,46 +127,49 @@ export class BaseEntity {
 
   setGhostMode(active, valid = true) {
     if (active) {
-      if (!this._isGhost) {
+      if (!this._savedMaterials) {
         this._savedMaterials = new Map();
-        this.group.traverse((child) => {
-          if (child.isMesh) {
-            this._savedMaterials.set(child, child.material);
-          }
-        });
       }
       this._isGhost = true;
+      this._ghostValid = Boolean(valid);
       this.removeColliders();
+
       const tint = valid ? 0x22c55e : 0xef4444;
-      const ghostMat = new THREE.MeshStandardMaterial({
-        color: tint,
-        emissive: tint,
-        emissiveIntensity: 0.35,
-        transparent: true,
-        opacity: 0.42,
-        depthWrite: false,
-      });
-      ghostMat.userData = { ghostTemp: true };
+      if (!this._ghostMaterial) {
+        this._ghostMaterial = new THREE.MeshStandardMaterial({
+          color: tint,
+          emissive: tint,
+          emissiveIntensity: 0.35,
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false,
+        });
+        this._ghostMaterial.userData = { ghostTemp: true };
+      } else {
+        this._ghostMaterial.color.setHex(tint);
+        this._ghostMaterial.emissive.setHex(tint);
+      }
+
       this.group.traverse((child) => {
         if (child.isMesh) {
-          child.material = ghostMat;
+          if (!this._savedMaterials.has(child) && !child.material?.userData?.ghostTemp) {
+            this._savedMaterials.set(child, child.material);
+          }
+          child.material = this._ghostMaterial;
         }
       });
     } else if (this._isGhost) {
       this._isGhost = false;
-      const usedTempMats = new Set();
-      this.group.traverse((child) => {
-        if (child.isMesh && child.material?.userData?.ghostTemp) {
-          usedTempMats.add(child.material);
-        }
-      });
       if (this._savedMaterials) {
         for (const [mesh, mat] of this._savedMaterials.entries()) {
           mesh.material = mat;
         }
         this._savedMaterials = null;
       }
-      for (const m of usedTempMats) m.dispose();
+      if (this._ghostMaterial) {
+        this._ghostMaterial.dispose();
+        this._ghostMaterial = null;
+      }
       this.syncColliders();
     }
   }
@@ -190,7 +196,20 @@ export class BaseEntity {
   }
 
   dispose() {
+    this._disposed = true;
     this.removeColliders();
+
+    if (this._savedMaterials) {
+      for (const [mesh, mat] of this._savedMaterials.entries()) {
+        mesh.material = mat;
+      }
+      this._savedMaterials = null;
+    }
+    if (this._ghostMaterial) {
+      this._ghostMaterial.dispose();
+      this._ghostMaterial = null;
+    }
+
     this.group.traverse((child) => {
       if (child.isMesh) {
         if (child.geometry && !child.geometry.userData?.sharedAsset) {

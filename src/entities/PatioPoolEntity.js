@@ -166,6 +166,10 @@ export class PatioPoolEntity extends BaseEntity {
     });
   }
 
+  getPrompt() {
+    return '[F] Pindah Patio & Kolam • [Del] Hapus';
+  }
+
   update(_dt, elapsedTime) {
     if (this.poolWater) {
       this.poolWater.position.y = 0.072 + Math.sin(elapsedTime * 2.0) * 0.008;

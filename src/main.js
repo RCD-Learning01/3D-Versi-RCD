@@ -186,6 +186,7 @@ const network = new NetworkManager({
   onConnectionChange: (online) => {
     chatOverlay.setConnectionState(online, remotePlayers.size + 1, network.playerName);
     if (online) {
+      voiceManager?.onConnect();
       showToast('Terhubung ke server multiplayer');
     } else {
       for (const rp of remotePlayers.values()) rp.dispose();
@@ -264,8 +265,21 @@ rubik.onLayerMove = ({ axis, slice, dir }) => {
 network.connect();
 
 // --- Controls & Player State ---
-const controls = new PointerLockControls(camera, document.body);
+// Lock directly on `canvas` (not `document.body`) so PointerLock mouse events
+// stay aligned with the WebGL viewport and never bypass canvas handlers.
+const controls = new PointerLockControls(camera, canvas);
 camera.lookAt(0, 1.05, -4.2);
+
+function lockPointer() {
+  try {
+    const promise = canvas.requestPointerLock?.();
+    if (promise && typeof promise.catch === 'function') {
+      promise.catch(() => {});
+    }
+  } catch {
+    // Ignore transient browser PointerLock cooldown errors
+  }
+}
 
 let sittingEntityId = null;
 let seatStandPos = new THREE.Vector3(0, 0, 0);
@@ -280,7 +294,7 @@ let onGround = true;
 /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
 const openingIntro = new OpeningIntro(() => {
   if (input.mode === INPUT_MODES.EXPLORE && !buildPanel.isOpen) {
-    controls.lock();
+    lockPointer();
   }
 });
 
@@ -326,11 +340,25 @@ function getHoveredTarget(maxDist = 4.5) {
 }
 
 function getHoveredEntity(maxDist = 8.0) {
-  const hit = getHoveredTarget(maxDist);
-  if (!hit) return null;
-  const entityId = hit.object?.userData?.entityId;
-  if (!entityId) return null;
-  return entityManager.getEntity(entityId);
+  if (input.mode === INPUT_MODES.RUBIK_PLAY) {
+    raycaster.setFromCamera(mouseNDC, camera);
+  } else {
+    raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+  }
+
+  const selectable = entityManager.getSelectableMeshes();
+  const hits = raycaster.intersectObjects(selectable, false);
+  if (hits.length === 0 || hits[0].distance > maxDist) return null;
+
+  let obj = hits[0].object;
+  while (obj) {
+    const entityId = obj.userData?.entityId;
+    if (entityId) {
+      return entityManager.getEntity(entityId);
+    }
+    obj = obj.parent;
+  }
+  return null;
 }
 
 function triggerScramble() {
@@ -547,18 +575,31 @@ function handleNetworkMessage(msg) {
 
     case 'entity:updated': {
       if (msg.by === network.playerId) break;
+      if (placement.active && placement.mode === 'move' && placement.entity?.id === msg.entity?.id) {
+        placement.forceAbort();
+        input.setMode(INPUT_MODES.EXPLORE);
+        showToast('Objek yang sedang dipindah diubah oleh player lain');
+      }
       entityManager.applyRemoteEntityUpdated(msg.entity);
       break;
     }
 
     case 'entity:propsUpdated': {
       if (msg.by === network.playerId) break;
-      entityManager.applyRemoteProps(msg.id, msg.props);
+      const updated = entityManager.applyRemoteProps(msg.id, msg.props);
+      if (updated && (updated.type === 'laptop_victus' || updated.type === 'desktop_pc')) {
+        vncController.onWorkstationConfigChanged(updated);
+      }
       break;
     }
 
     case 'entity:removed': {
       const ids = msg.ids || [];
+      if (placement.active && placement.mode === 'move' && ids.includes(placement.entity?.id)) {
+        placement.forceAbort();
+        input.setMode(INPUT_MODES.EXPLORE);
+        showToast('Objek yang sedang dipindah dihapus oleh player lain');
+      }
       for (const removedId of ids) vncController.onEntityRemoved(removedId);
       if (sittingEntityId && ids.includes(sittingEntityId)) standUpFromSeat();
       if (focusedWorkstation && ids.includes(focusedWorkstation.id)) {
@@ -584,6 +625,10 @@ function handleNetworkMessage(msg) {
     }
 
     case 'world:snapshot': {
+      if (placement.active) {
+        placement.forceAbort();
+        input.setMode(INPUT_MODES.EXPLORE);
+      }
       standUpFromSeat();
       if (focusedWorkstation) exitPcFocus({ restoreCamera: true });
       for (const ws of entityManager.getWorkstations()) {
@@ -744,7 +789,7 @@ vncConfigBar = new VncConfigBar({
     exitPcFocus({ restoreCamera: true });
     if (placement.startMove(entity)) {
       input.setMode(INPUT_MODES.BUILD_PLACE);
-      controls.lock();
+      lockPointer();
     }
   },
   onRemove: (entity) => {
@@ -776,7 +821,7 @@ const buildPanel = new BuildPanel({
     if (sittingEntityId) standUpFromSeat();
     if (placement.startAdd(type)) {
       input.setMode(INPUT_MODES.BUILD_PLACE);
-      controls.lock();
+      lockPointer();
     }
   },
   onSave: () => {
@@ -821,7 +866,7 @@ input.bind({
     if (rubik.holdState !== 'HELD') return;
     if (mode === INPUT_MODES.RUBIK_PLAY) {
       input.setMode(INPUT_MODES.EXPLORE);
-      controls.lock();
+      lockPointer();
     } else if (mode === INPUT_MODES.EXPLORE) {
       input.setMode(INPUT_MODES.RUBIK_PLAY);
       if (controls.isLocked) controls.unlock();
@@ -888,7 +933,7 @@ input.bind({
     if (sittingEntityId === entity.id) standUpFromSeat();
     if (placement.startMove(entity)) {
       input.setMode(INPUT_MODES.BUILD_PLACE);
-      controls.lock();
+      lockPointer();
     }
   },
   onDeleteHovered: () => {
@@ -946,7 +991,7 @@ window.addEventListener('resize', () => {
 // Prevent context menu on right-drag cube inspection
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
-canvas.addEventListener('mousedown', (e) => {
+window.addEventListener('mousedown', (e) => {
   /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
   if (
     openingIntro.isActive ||
@@ -958,10 +1003,17 @@ canvas.addEventListener('mousedown', (e) => {
     return;
   }
 
+  // When pointer is unlocked, ignore clicks on HUD overlays/buttons and only process canvas clicks
+  if (!controls.isLocked && e.target !== canvas) {
+    return;
+  }
+
   mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
   mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
   if (input.mode === INPUT_MODES.BUILD_PLACE) {
+    // Refresh ghost raycast at the exact click position before confirming
+    placement.update(controls.isLocked ? null : mouseNDC);
     if (e.button === 0) {
       const result = placement.confirm();
       if (result) {
@@ -980,7 +1032,10 @@ canvas.addEventListener('mousedown', (e) => {
             : `Berhasil memindahkan ${result.entity.id}`
         );
       } else {
-        showToast('Posisi tidak valid (permukaan harus datar & sesuai)', true);
+        showToast(
+          placement.invalidReason || 'Posisi tidak valid (permukaan harus datar & sesuai)',
+          true
+        );
       }
     } else if (e.button === 2) {
       placement.cancel();
@@ -1027,11 +1082,18 @@ canvas.addEventListener('mousedown', (e) => {
     raycaster.setFromCamera(mouseNDC, camera);
     const rubikHits = raycaster.intersectObjects(rubik.pickables, false);
     if (rubikHits.length > 0 && rubikHits[0].distance < 3.6 && rubik.holdState === 'WORLD') {
+      if (rubik.remoteControlled) {
+        rubik.setRemoteControlled(false);
+      }
       rubik.pickUp();
+      if (network.connected) {
+        rubikOwnerId = network.playerId;
+        network.claimRubik();
+      }
       input.setMode(INPUT_MODES.RUBIK_PLAY);
       return;
     }
-    controls.lock();
+    lockPointer();
     return;
   }
 
@@ -1179,10 +1241,15 @@ function updateHUD() {
   }
 
   if (input.mode === INPUT_MODES.BUILD_PLACE && placement.spec) {
-    hud.setCrosshairVisible(true);
-    const status = placement.valid ? 'Posisi Valid — Klik Kiri untuk Taruh' : 'Permukaan tidak valid';
+    hud.setCrosshairVisible(controls.isLocked);
+    const status = placement.valid
+      ? 'Posisi Valid — Klik Kiri untuk Taruh'
+      : placement.invalidReason || 'Permukaan tidak valid';
     hud.setPrompt(`${placement.spec.label}: ${status}`, placement.valid);
-    hud.setModeBadge(`Build Mode: ${placement.mode === 'add' ? 'Tambah' : 'Pindah'} ${placement.spec.label}`);
+    const aimNote = controls.isLocked ? '' : ' (Kursor Bebas)';
+    hud.setModeBadge(
+      `Build Mode${aimNote}: ${placement.mode === 'add' ? 'Tambah' : 'Pindah'} ${placement.spec.label}`
+    );
     hud.setControls([
       ['WASD', 'Jalan'],
       ['R / Scroll', `Putar ${placement.spec.defaultRotSnapDeg}° (+Shift ${placement.spec.altRotSnapDeg}°)`],
@@ -1223,7 +1290,13 @@ function updateHUD() {
       hud.setPrompt('', false);
     }
   } else {
-    hud.setPrompt('', false);
+    const hoveredEnt = !buildPanel.isOpen && !miniMap.fullMapOpen ? getHoveredEntity(6.0) : null;
+    if (hoveredEnt && (hoveredEnt.type === 'desk_modern' || hoveredEnt.type === 'patio_pool')) {
+      const p = hoveredEnt.getPrompt?.() || '';
+      hud.setPrompt(p, Boolean(p));
+    } else {
+      hud.setPrompt('', false);
+    }
   }
 
   /* AIMOD - lalu perbaiki teks buat klik object kan harus pakai keyboard huruf E kecuali mau diubah konsepnya pakai click */
@@ -1243,6 +1316,7 @@ function updateHUD() {
 // --- Main Animation Loop ---
 const clock = new THREE.Clock();
 const camDir = new THREE.Vector3();
+let wasRubikMoving = false;
 
 function animate() {
   requestAnimationFrame(animate);
@@ -1259,7 +1333,7 @@ function animate() {
   outdoor.update(elapsed);
   lightPool.update(dt, camera.position, entityManager.getHouses());
   vncController.update(dt, camera, entityManager.getWorkstations());
-  placement.update();
+  placement.update(controls.isLocked ? null : mouseNDC);
   rubik.update(dt, camera, input.mode === INPUT_MODES.RUBIK_PLAY);
   updateSunShadowFollow();
 
@@ -1281,6 +1355,10 @@ function animate() {
         rubik.body.angularVelocity.lengthSquared() > 0.002;
       if (isMoving) {
         network.sendRubikPose(rubik.root.position, rubik.root.quaternion, rubik.holdState);
+        wasRubikMoving = true;
+      } else if (wasRubikMoving) {
+        network.sendRubikPose(rubik.root.position, rubik.root.quaternion, rubik.holdState, true);
+        wasRubikMoving = false;
       }
     }
   }

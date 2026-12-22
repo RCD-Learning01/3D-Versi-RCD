@@ -88,4 +88,8 @@ export class DeskEntity extends BaseEntity {
       tag: 'desk',
     });
   }
+
+  getPrompt() {
+    return '[F] Pindah Meja • [Del] Hapus';
+  }
 }
