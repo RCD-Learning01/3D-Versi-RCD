@@ -4,6 +4,7 @@ const TABS = [
   { id: 'building', label: 'Bangunan' },
   { id: 'furniture', label: 'Furnitur' },
   { id: 'workstation', label: 'PC & Laptop' },
+  { id: 'vehicle', label: 'Kendaraan' },
   { id: 'world', label: 'World Save' },
 ];
 

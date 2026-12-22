@@ -269,6 +269,19 @@ camera.lookAt(0, 1.05, -4.2);
 
 let sittingEntityId = null;
 let seatStandPos = new THREE.Vector3(0, 0, 0);
+/* AIGEN - Buatkan kamera orbit ketika user berada dalam mobil. Kamera digerakkan dengan mouse sambil tahan mouse kanan. Dan juga untuk scroll di mouse dipakai untuk zoom in dan zoom out pada kendaraan */
+let drivingEntityId = null;
+const driveLookTarget = new THREE.Vector3();
+const driveCamOrbit = {
+  dragging: false,
+  lastX: 0,
+  lastY: 0,
+  yawOffset: 0,
+  pitch: 0.26,
+  distance: 6.2,
+  targetDistance: 6.2,
+  lastDragAt: 0,
+};
 let focusedWorkstation = null;
 let savedFocusCamPos = new THREE.Vector3();
 let savedFocusCamQuat = new THREE.Quaternion();
@@ -307,6 +320,66 @@ function standUpFromSeat() {
   camera.position.set(seatStandPos.x, eyeHeight, seatStandPos.z);
   verticalVel = 0;
   onGround = true;
+}
+
+/* AIGEN - Buatkan implementasi kendaraan yang bisa digunakan pemain */
+function enterVehicle(vehicle) {
+  if (!vehicle?.getChaseCameraPose) return;
+  if (rubik.holdState === 'HELD') {
+    showToast('Letakkan Rubik terlebih dahulu sebelum mengemudi!', true);
+    return;
+  }
+  if (sittingEntityId) standUpFromSeat();
+  buildPanel.close();
+  miniMap.setFullMapOpen(false);
+
+  drivingEntityId = vehicle.id;
+  vehicle.setDriven?.(true);
+
+  driveCamOrbit.dragging = false;
+  driveCamOrbit.yawOffset = 0;
+  driveCamOrbit.pitch = 0.26;
+  driveCamOrbit.distance = 6.2;
+  driveCamOrbit.targetDistance = 6.2;
+  driveCamOrbit.lastDragAt = 0;
+
+  const pose = vehicle.getChaseCameraPose(driveCamOrbit);
+  camera.position.copy(pose.camPos);
+  driveLookTarget.copy(pose.lookTarget);
+  camera.lookAt(driveLookTarget);
+
+  input.setMode(INPUT_MODES.DRIVING);
+  if (controls.isLocked) controls.unlock();
+}
+
+function exitVehicle({ save = true } = {}) {
+  if (!drivingEntityId) return;
+  const vehicle = entityManager.getEntity(drivingEntityId);
+  drivingEntityId = null;
+  driveCamOrbit.dragging = false;
+
+  if (vehicle) {
+    vehicle.setDriven?.(false);
+    if (vehicle.getExitPose) {
+      const pose = vehicle.getExitPose();
+      camera.position.set(pose.standPos.x, eyeHeight, pose.standPos.z);
+      physics.resolvePlayerHorizontal(camera.position, 0.36, 0, 1.7);
+      camera.lookAt(pose.lookTarget.x, eyeHeight * 0.9, pose.lookTarget.z);
+    }
+    vehicle.syncColliders?.();
+  }
+
+  verticalVel = 0;
+  onGround = true;
+  if (input.mode === INPUT_MODES.DRIVING) {
+    input.setMode(INPUT_MODES.EXPLORE);
+  }
+  if (save) {
+    if (network.connected && vehicle) {
+      network.sendEntityUpdate(vehicle.serialize());
+    }
+    entityManager.saveToLocalStorage(rubik);
+  }
 }
 
 function getHoveredTarget(maxDist = 4.5) {
@@ -417,6 +490,11 @@ function throwHeldRubik() {
 }
 
 function handleInteract() {
+  if (drivingEntityId) {
+    exitVehicle();
+    return;
+  }
+
   const hit = getHoveredTarget(4.0);
   const hitType = hit?.object?.userData?.interactType;
   const entityId = hit?.object?.userData?.entityId;
@@ -424,6 +502,11 @@ function handleInteract() {
 
   if (sittingEntityId && (!hitType || hitType === 'seat')) {
     standUpFromSeat();
+    return;
+  }
+
+  if (hitType === 'vehicle' && entity?.getChaseCameraPose) {
+    enterVehicle(entity);
     return;
   }
 
@@ -492,6 +575,7 @@ function handleNetworkMessage(msg) {
 
       if (msg.worldState) {
         standUpFromSeat();
+        if (drivingEntityId) exitVehicle({ save: false });
         if (focusedWorkstation) exitPcFocus({ restoreCamera: true });
         entityManager.loadSnapshot(msg.worldState, rubik);
       }
@@ -561,6 +645,7 @@ function handleNetworkMessage(msg) {
       const ids = msg.ids || [];
       for (const removedId of ids) vncController.onEntityRemoved(removedId);
       if (sittingEntityId && ids.includes(sittingEntityId)) standUpFromSeat();
+      if (drivingEntityId && ids.includes(drivingEntityId)) exitVehicle({ save: false });
       if (focusedWorkstation && ids.includes(focusedWorkstation.id)) {
         exitPcFocus({ restoreCamera: true });
       }
@@ -576,6 +661,10 @@ function handleNetworkMessage(msg) {
         standUpFromSeat();
         showToast('Kursi/Sofa dipindah atau dihapus player lain');
       }
+      if (drivingEntityId && ids.includes(drivingEntityId)) {
+        exitVehicle({ save: false });
+        showToast('Kendaraan dipindah atau dihapus player lain');
+      }
       if (focusedWorkstation && ids.includes(focusedWorkstation.id)) {
         exitPcFocus({ restoreCamera: true });
         showToast('Workstation dipindah atau dihapus player lain');
@@ -585,6 +674,7 @@ function handleNetworkMessage(msg) {
 
     case 'world:snapshot': {
       standUpFromSeat();
+      if (drivingEntityId) exitVehicle({ save: false });
       if (focusedWorkstation) exitPcFocus({ restoreCamera: true });
       for (const ws of entityManager.getWorkstations()) {
         vncController.onEntityRemoved(ws.id);
@@ -794,6 +884,7 @@ const buildPanel = new BuildPanel({
   onImport: async (file) => {
     try {
       standUpFromSeat();
+      if (drivingEntityId) exitVehicle({ save: false });
       const parsed = await entityManager.importJSONFile(file, rubik);
       if (network.connected) {
         network.sendWorldImport(parsed);
@@ -805,6 +896,7 @@ const buildPanel = new BuildPanel({
   },
   onResetWorld: () => {
     standUpFromSeat();
+    if (drivingEntityId) exitVehicle({ save: false });
     if (network.connected) {
       network.sendWorldReset();
     } else {
@@ -847,6 +939,10 @@ input.bind({
     }
     if (mode === INPUT_MODES.PC_FOCUS) {
       exitPcFocus({ restoreCamera: true });
+      return;
+    }
+    if (mode === INPUT_MODES.DRIVING) {
+      exitVehicle();
       return;
     }
     if (mode === INPUT_MODES.RUBIK_PLAY) {
@@ -916,6 +1012,13 @@ input.bind({
     }
   },
   onRotateBuild: (dir, shiftHeld) => placement.rotateStep(dir, shiftHeld),
+  onZoomDriveCamera: (deltaY) => {
+    driveCamOrbit.targetDistance = THREE.MathUtils.clamp(
+      driveCamOrbit.targetDistance + deltaY * 0.0045,
+      3.0,
+      13.0
+    );
+  },
   onCancelBuild: () => {
     placement.cancel();
     input.setMode(INPUT_MODES.EXPLORE);
@@ -946,7 +1049,7 @@ window.addEventListener('resize', () => {
 // Prevent context menu on right-drag cube inspection
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
-canvas.addEventListener('mousedown', (e) => {
+window.addEventListener('mousedown', (e) => {
   /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
   if (
     openingIntro.isActive ||
@@ -955,6 +1058,22 @@ canvas.addEventListener('mousedown', (e) => {
     input.mode === INPUT_MODES.PC_FOCUS ||
     input.mode === INPUT_MODES.CHAT
   ) {
+    return;
+  }
+  
+  /* AIGEN - Buatkan implementasi kamera orbit untuk kendaraan */
+  if (input.mode === INPUT_MODES.DRIVING) {
+    if (e.button === 2 && e.target === canvas) {
+      driveCamOrbit.dragging = true;
+      driveCamOrbit.lastX = e.clientX;
+      driveCamOrbit.lastY = e.clientY;
+    }
+    return;
+  }
+
+  // Saat pointer lock aktif (target: document.body), event mousedown tidak selalu
+  // mengarah ke <canvas>. Jika belum terkunci, abaikan klik pada elemen UI.
+  if (!controls.isLocked && e.target !== canvas) {
     return;
   }
 
@@ -1046,6 +1165,18 @@ window.addEventListener('mousemove', (e) => {
   mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
   mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
+  /* AIGEN - Buatkan implementasi kamera orbit untuk kendaraan */
+  if (input.mode === INPUT_MODES.DRIVING && driveCamOrbit.dragging) {
+    const dx = e.clientX - driveCamOrbit.lastX;
+    const dy = e.clientY - driveCamOrbit.lastY;
+    driveCamOrbit.lastX = e.clientX;
+    driveCamOrbit.lastY = e.clientY;
+    driveCamOrbit.yawOffset -= dx * 0.007;
+    driveCamOrbit.pitch = THREE.MathUtils.clamp(driveCamOrbit.pitch + dy * 0.006, 0.06, 1.18);
+    driveCamOrbit.lastDragAt = performance.now();
+    return;
+  }
+
   if (!dragState.active || input.mode !== INPUT_MODES.RUBIK_PLAY || rubik.holdState !== 'HELD') {
     return;
   }
@@ -1072,8 +1203,15 @@ window.addEventListener('mousemove', (e) => {
   }
 });
 
-window.addEventListener('mouseup', () => {
+window.addEventListener('mouseup', (e) => {
   dragState.active = false;
+  if (e.button === 2 || !e.buttons) {
+    driveCamOrbit.dragging = false;
+  }
+});
+
+window.addEventListener('blur', () => {
+  driveCamOrbit.dragging = false;
 });
 
 // --- Movement Update ---
@@ -1084,6 +1222,7 @@ function updatePlayerMovement(dt) {
   /* AIGEN - tambahkan anime js kalau mau buat opening gamenya */
   if (
     sittingEntityId ||
+    drivingEntityId ||
     openingIntro.isActive ||
     buildPanel.isOpen ||
     miniMap.fullMapOpen ||
@@ -1149,6 +1288,24 @@ function updateSunShadowFollow() {
 }
 
 function updateHUD() {
+  /* AIGEN - Buatkan implementasi kendaraan yang bisa digunakan pemain */
+  if (input.mode === INPUT_MODES.DRIVING && drivingEntityId) {
+    hud.setCrosshairVisible(false);
+    hud.setPrompt('', false);
+    hud.setModeBadge('Mengemudi Honda Civic • [E] Keluar');
+    hud.setControls([
+      ['W', 'Maju'],
+      ['S', 'Rem / Mundur'],
+      ['A / D', 'Belok'],
+      ['P', 'Handbrake'],
+      ['Klik Kanan+Drag', 'Orbit Kamera'],
+      ['Scroll', 'Zoom'],
+      ['E', 'Keluar'],
+      ['N', 'Map'],
+    ]);
+    return;
+  }
+
   if (input.mode === INPUT_MODES.PC_FOCUS && focusedWorkstation) {
     hud.setCrosshairVisible(false);
     hud.setPrompt('', false);
@@ -1250,6 +1407,44 @@ function animate() {
   const elapsed = clock.elapsedTime;
 
   updatePlayerMovement(dt);
+  /* AIGEN - Buatkan implementasi kamera orbit untuk kendaraan */
+  if (input.mode === INPUT_MODES.DRIVING && drivingEntityId) {
+    const vehicle = entityManager.getEntity(drivingEntityId);
+    if (vehicle) {
+      vehicle.updateDrive(dt, input.keys, physics);
+      if (!miniMap.fullMapOpen) {
+        driveCamOrbit.distance = THREE.MathUtils.lerp(
+          driveCamOrbit.distance,
+          driveCamOrbit.targetDistance,
+          Math.min(1, dt * 10)
+        );
+        // Kembalikan sudut kamera perlahan ke belakang mobil hanya saat mobil melaju & tidak sedang drag
+        if (
+          !driveCamOrbit.dragging &&
+          Math.abs(vehicle.speed) > 1.2 &&
+          performance.now() - driveCamOrbit.lastDragAt > 1200
+        ) {
+          driveCamOrbit.yawOffset = Math.atan2(
+            Math.sin(driveCamOrbit.yawOffset),
+            Math.cos(driveCamOrbit.yawOffset)
+          );
+          driveCamOrbit.yawOffset = THREE.MathUtils.lerp(
+            driveCamOrbit.yawOffset,
+            0,
+            Math.min(1, dt * 2.2)
+          );
+        }
+        const pose = vehicle.getChaseCameraPose(driveCamOrbit);
+        const followRate = driveCamOrbit.dragging ? 16 : 8;
+        camera.position.lerp(pose.camPos, Math.min(1, dt * followRate));
+        if (camera.position.y < 0.45) camera.position.y = 0.45;
+        driveLookTarget.lerp(pose.lookTarget, Math.min(1, dt * (driveCamOrbit.dragging ? 18 : 10)));
+        camera.lookAt(driveLookTarget);
+      }
+    } else {
+      exitVehicle({ save: false });
+    }
+  }
   if (input.mode === INPUT_MODES.PC_FOCUS && focusedWorkstation) {
     camera.position.lerp(focusTargetCamPos, Math.min(1, dt * 10));
     camera.lookAt(focusTargetLookAt);

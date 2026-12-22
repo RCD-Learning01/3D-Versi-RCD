@@ -329,7 +329,7 @@ body {
   position: fixed;
   top: 56px;
   left: 14px;
-  width: 300px;
+  width: 356px;
   max-height: calc(100vh - 130px);
   display: flex;
   flex-direction: column;
@@ -372,7 +372,7 @@ body {
 
 .build-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 4px;
   padding: 8px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.14);

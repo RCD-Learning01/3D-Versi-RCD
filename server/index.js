@@ -26,6 +26,7 @@ const ALLOWED_ENTITY_TYPES = new Set([
   'sofa_modern',
   'laptop_victus',
   'desktop_pc',
+  'car_honda_civic',
 ]);
 
 function sanitizeEntityProps(props = {}) {

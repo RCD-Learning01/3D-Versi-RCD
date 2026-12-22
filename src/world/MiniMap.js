@@ -36,6 +36,7 @@ const ENTITY_COLORS = {
   sofa_modern: '#475569',
   laptop_victus: '#38bdf8',
   desktop_pc: '#a855f7',
+  car_honda_civic: '#1e3a8a',
 };
 
 /**
@@ -102,7 +103,7 @@ export class MiniMap {
     ctx.lineWidth = 1.5;
     ctx.strokeRect(bx, bz, scale(b * 2), scale(b * 2));
 
-    const order = { building: 0, furniture: 1, workstation: 2 };
+    const order = { building: 0, furniture: 1, workstation: 2, vehicle: 3 };
     const sorted = [...(entities || [])].sort(
       (a, c) => (order[a.category] ?? 1) - (order[c.category] ?? 1)
     );

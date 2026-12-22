@@ -3,6 +3,7 @@ export const INPUT_MODES = {
   RUBIK_PLAY: 'RUBIK_PLAY',
   PC_FOCUS: 'PC_FOCUS',
   BUILD_PLACE: 'BUILD_PLACE',
+  DRIVING: 'DRIVING',
   CHAT: 'CHAT',
 };
 
@@ -99,6 +100,15 @@ export class InputController {
         return;
       }
 
+      if (this.mode === INPUT_MODES.DRIVING) {
+        if (e.code === 'KeyE') {
+          this._handlers.onInteract?.();
+        } else if (e.code === 'KeyN') {
+          this._handlers.onToggleFullMap?.();
+        }
+        return;
+      }
+
       if (this.mode === INPUT_MODES.EXPLORE) {
         switch (e.code) {
           case 'Space':
@@ -150,6 +160,9 @@ export class InputController {
           e.preventDefault();
           const dir = e.deltaY > 0 ? 1 : -1;
           this._handlers.onRotateBuild?.(dir, e.shiftKey);
+        } else if (this.mode === INPUT_MODES.DRIVING) {
+          e.preventDefault();
+          this._handlers.onZoomDriveCamera?.(e.deltaY);
         }
       },
       { passive: false }

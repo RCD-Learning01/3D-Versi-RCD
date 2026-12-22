@@ -6,6 +6,7 @@ import { ChairEntity } from '../entities/ChairEntity.js';
 import { SofaEntity } from '../entities/SofaEntity.js';
 import { HPVictusLaptop } from '../entities/HPVictusLaptop.js';
 import { DesktopPCSet } from '../entities/DesktopPCSet.js';
+import { HondaCivicEntity } from '../entities/HondaCivicEntity.js';
 import { createDefaultWorldState } from '../world/WorldConfig.js';
 
 const STORAGE_KEY = 'open-world-rubik-sandbox-v1';
@@ -57,6 +58,8 @@ export class WorldEntityManager {
         return new HPVictusLaptop(fullData, this.physics, this.assetLoader);
       case 'desktop_pc':
         return new DesktopPCSet(fullData, this.physics);
+      case 'car_honda_civic':
+        return new HondaCivicEntity(fullData, this.physics, this.assetLoader);
       default:
         throw new Error(`Tipe entity tidak dikenal: ${fullData.type}`);
     }

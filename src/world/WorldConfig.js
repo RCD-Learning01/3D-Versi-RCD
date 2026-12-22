@@ -141,6 +141,17 @@ export const ENTITY_TYPES = {
     footprint: { w: 0.95, h: 0.52, d: 0.56 },
     summary: 'Monitor 16:9 + Tower RGB + Keyboard + Mouse (csTimer / siap VNC)',
   },
+  car_honda_civic: {
+    type: 'car_honda_civic',
+    label: 'Honda Civic Type R',
+    category: 'vehicle',
+    validParents: ['ground'],
+    canBeParent: false,
+    defaultRotSnapDeg: 90,
+    altRotSnapDeg: 15,
+    footprint: { w: 2.1, h: 1.42, d: 4.59 },
+    summary: 'Mobil yang bisa dikendarai ([E] masuk/keluar, WASD, [P] handbrake)',
+  },
 };
 
 /**
