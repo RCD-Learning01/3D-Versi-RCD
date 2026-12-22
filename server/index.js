@@ -206,9 +206,14 @@ export async function createAppServer({ port = SERVER_PORT, storeOptions = {} } 
     try {
       url = new URL(req.url, 'http://localhost');
     } catch {
+      socket.destroy();
       return;
     }
-    if (url.pathname !== '/ws') return;
+    if (url.pathname === '/vnc') return; // Handled by attachVncProxy
+    if (url.pathname !== '/ws') {
+      socket.destroy();
+      return;
+    }
 
     roomWss.handleUpgrade(req, socket, head, (ws) => {
       roomWss.emit('connection', ws, req);
@@ -319,9 +324,11 @@ export async function createAppServer({ port = SERVER_PORT, storeOptions = {} } 
           if (!ent) break;
 
           if (msg.parentId !== undefined) {
+            const descendantIds = new Set(findDescendants(ent.id).map((d) => d.id));
             const validParent =
               msg.parentId &&
               msg.parentId !== ent.id &&
+              !descendantIds.has(msg.parentId) &&
               worldState.entities.some((e) => e.id === msg.parentId);
             ent.parentId = validParent ? msg.parentId : null;
           }
@@ -489,6 +496,9 @@ export async function createAppServer({ port = SERVER_PORT, storeOptions = {} } 
               ownerId: playerId,
               action: msg.action,
               notation: msg.notation,
+              axis: msg.axis,
+              slice: msg.slice,
+              dir: msg.dir,
               seq: msg.seq,
             },
             playerId

@@ -143,6 +143,9 @@ export class VncConfigBar {
     if (this.passInput) this.passInput.value = savedPassword || '';
     this._renderPresetOptions();
     this._renderState();
+    if (this.presets.length === 0) {
+      this._fetchPresets();
+    }
   }
 
   close() {

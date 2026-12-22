@@ -198,10 +198,26 @@ export class WorldEntityManager {
       existing.id = entityData.id;
       existing.group.name = `entity:${entityData.id}`;
       existing.group.userData.entityId = entityData.id;
-      for (const m of existing.interactables) m.userData.entityId = entityData.id;
-      for (const s of existing.placeableSurfaces) {
-        s.userData.entityId = entityData.id;
-        s.userData.surfaceOwnerId = entityData.id;
+      existing.group.traverse((child) => {
+        if (child.userData && child.userData.entityId === clientTempId) {
+          child.userData.entityId = entityData.id;
+        }
+        if (child.userData && child.userData.surfaceOwnerId === clientTempId) {
+          child.userData.surfaceOwnerId = entityData.id;
+        }
+      });
+      for (const c of existing._localColliders || []) {
+        if (c.handle) {
+          c.handle.ownerId = entityData.id;
+          if (c.handle.colliderRecord) {
+            c.handle.colliderRecord.ownerId = entityData.id;
+          }
+        }
+      }
+      for (const ent of this.entities.values()) {
+        if (ent.parentId === clientTempId) {
+          ent.parentId = entityData.id;
+        }
       }
       this.entities.set(entityData.id, existing);
       return existing;
@@ -274,6 +290,65 @@ export class WorldEntityManager {
     const list = [];
     for (const ent of this.entities.values()) {
       for (const m of ent.interactables) list.push(m);
+    }
+    return list;
+  }
+
+  /**
+   * Returns all visible meshes belonging to modular entities so Move (`F`) and
+   * Delete (`Del`) can target any entity (including Desks, Patio Pools, and House walls).
+   */
+  getSelectableMeshes({ excludeEntityId = null } = {}) {
+    const excludedIds = new Set();
+    if (excludeEntityId) {
+      excludedIds.add(excludeEntityId);
+      for (const d of this.getDescendants(excludeEntityId)) {
+        excludedIds.add(d.id);
+      }
+    }
+
+    const list = [];
+    for (const ent of this.entities.values()) {
+      if (excludedIds.has(ent.id) || ent._isGhost) continue;
+      ent.group.traverse((child) => {
+        if (child.isMesh) {
+          if (!child.userData.entityId) {
+            child.userData.entityId = ent.id;
+          }
+          list.push(child);
+        }
+      });
+    }
+    return list;
+  }
+
+  /**
+   * Returns non-surface obstacle meshes (e.g. house walls) used to prevent
+   * placing objects through solid walls.
+   */
+  getOccluderMeshes({ excludeEntityId = null, includeTransparent = true } = {}) {
+    const excludedIds = new Set();
+    if (excludeEntityId) {
+      excludedIds.add(excludeEntityId);
+      for (const d of this.getDescendants(excludeEntityId)) {
+        excludedIds.add(d.id);
+      }
+    }
+
+    const surfaceSet = new Set();
+    for (const ent of this.entities.values()) {
+      for (const s of ent.placeableSurfaces) surfaceSet.add(s);
+    }
+
+    const list = [];
+    for (const ent of this.entities.values()) {
+      if (excludedIds.has(ent.id) || ent._isGhost) continue;
+      if (ent.type !== 'house_modern') continue;
+      ent.group.traverse((child) => {
+        if (!child.isMesh || !child.userData?.isOccluder || surfaceSet.has(child)) return;
+        if (!includeTransparent && child.material?.transparent) return;
+        list.push(child);
+      });
     }
     return list;
   }

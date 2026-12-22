@@ -21,8 +21,10 @@ export class VncDisplayController {
     this.focusMount = document.getElementById('vnc-focus-mount');
     this.focusHintEl = document.getElementById('vnc-focus-hint');
 
-    this.sessions = new Map(); // entityId -> { entity, rfb, container, status, lastBlitAt, manuallyDisconnected }
+    this.sessions = new Map(); // entityId -> { entity, rfb, container, status, endpoint, lastBlitAt, manuallyDisconnected }
     this.passwords = new Map(); // entityId -> session-only password (never saved to disk)
+    this._failedUntil = new Map(); // entityId -> timestamp until auto-connect backoff expires
+    this._lastStatus = new Map(); // entityId -> last known status (persists after dead session cleanup)
     this.focusedId = null;
 
     this._budgetTimer = 0;
@@ -41,7 +43,7 @@ export class VncDisplayController {
   }
 
   getStatus(entityId) {
-    return this.sessions.get(entityId)?.status || 'disconnected';
+    return this.sessions.get(entityId)?.status || this._lastStatus.get(entityId) || 'disconnected';
   }
 
   _buildProxyWsUrl(vncConfig) {
@@ -61,6 +63,8 @@ export class VncDisplayController {
     if (password !== null) {
       this.setSessionPassword(entity.id, password);
     }
+
+    this._failedUntil.delete(entity.id);
 
     // Tear down any previous session for this entity first
     this.disconnect(entity.id, { manual: false, redraw: false });
@@ -88,10 +92,12 @@ export class VncDisplayController {
       rfb: null,
       container,
       status: 'connecting',
+      endpoint: wsUrl,
       lastBlitAt: 0,
       manuallyDisconnected: false,
     };
     this.sessions.set(entity.id, session);
+    this._lastStatus.set(entity.id, 'connecting');
 
     entity.drawVncStatus('CONNECTING...', wsUrl.replace(/^wss?:\/\/[^/]+/, ''), '#facc15');
     this.onStatusChange?.(entity.id, 'connecting');
@@ -110,6 +116,8 @@ export class VncDisplayController {
       rfb.addEventListener('connect', () => {
         if (this.sessions.get(entity.id) !== session) return;
         session.status = 'connected';
+        this._lastStatus.set(entity.id, 'connected');
+        this._failedUntil.delete(entity.id);
         if (this.focusedId === entity.id && !rfb.viewOnly) {
           rfb.focus();
         }
@@ -119,13 +127,30 @@ export class VncDisplayController {
       rfb.addEventListener('disconnect', (e) => {
         if (this.sessions.get(entity.id) !== session) return;
         const clean = Boolean(e?.detail?.clean);
-        session.status = clean ? 'disconnected' : 'error';
-        entity.drawVncStatus(
-          clean ? 'DISCONNECTED' : 'CONNECTION FAILED',
-          clean ? 'Sesi VNC ditutup' : 'Pastikan server VNC & proxy aktif',
-          clean ? '#94a3b8' : '#f87171'
-        );
-        this.onStatusChange?.(entity.id, session.status);
+        const finalStatus = clean ? 'disconnected' : 'error';
+        session.status = finalStatus;
+        this._lastStatus.set(entity.id, finalStatus);
+
+        if (session.container?.parentNode) {
+          session.container.parentNode.removeChild(session.container);
+        }
+        this.sessions.delete(entity.id);
+
+        if (this.focusedId === entity.id) {
+          this.focusStage?.classList.add('hidden');
+        }
+        if (!clean) {
+          this._failedUntil.set(entity.id, performance.now() + 8000);
+        }
+
+        if (entity.props?.mode === 'vnc') {
+          entity.drawVncStatus(
+            clean ? 'DISCONNECTED' : 'CONNECTION FAILED',
+            clean ? 'Sesi VNC ditutup' : 'Pastikan server VNC & proxy aktif',
+            clean ? '#94a3b8' : '#f87171'
+          );
+        }
+        this.onStatusChange?.(entity.id, finalStatus);
       });
 
       rfb.addEventListener('credentialsrequired', () => {
@@ -135,6 +160,7 @@ export class VncDisplayController {
           rfb.sendCredentials({ password: pass });
         } else {
           session.status = 'auth_required';
+          this._lastStatus.set(entity.id, 'auth_required');
           entity.drawVncStatus(
             'PASSWORD REQUIRED',
             'Masukkan password VNC di VncConfigBar',
@@ -147,6 +173,7 @@ export class VncDisplayController {
       rfb.addEventListener('securityfailure', (e) => {
         if (this.sessions.get(entity.id) !== session) return;
         session.status = 'auth_failed';
+        this._lastStatus.set(entity.id, 'auth_failed');
         entity.drawVncStatus(
           'AUTH FAILED',
           e?.detail?.reason || 'Password VNC salah',
@@ -157,7 +184,15 @@ export class VncDisplayController {
 
       session.rfb = rfb;
     } catch (err) {
-      session.status = 'error';
+      if (session.container?.parentNode) {
+        session.container.parentNode.removeChild(session.container);
+      }
+      this.sessions.delete(entity.id);
+      this._lastStatus.set(entity.id, 'error');
+      this._failedUntil.set(entity.id, performance.now() + 8000);
+      if (this.focusedId === entity.id) {
+        this.focusStage?.classList.add('hidden');
+      }
       entity.drawVncStatus('VNC ERROR', err.message || 'Gagal membuka RFB', '#f87171');
       this.onStatusChange?.(entity.id, 'error');
     }
@@ -178,6 +213,7 @@ export class VncDisplayController {
     }
 
     this.sessions.delete(entityId);
+    this._lastStatus.set(entityId, 'disconnected');
 
     if (this.focusedId === entityId) {
       this.focusStage?.classList.add('hidden');
@@ -252,9 +288,29 @@ export class VncDisplayController {
     this.disconnect(entityId, { manual: false, redraw: false });
     this.passwords.delete(entityId);
     this._manualBlocks?.delete(entityId);
+    this._failedUntil.delete(entityId);
+    this._lastStatus.delete(entityId);
     if (this.focusedId === entityId) {
       this.focusedId = null;
       this.focusStage?.classList.add('hidden');
+    }
+  }
+
+  onWorkstationConfigChanged(entity) {
+    if (!entity) return;
+    const session = this.sessions.get(entity.id);
+    if (entity.props?.mode !== 'vnc') {
+      if (session) this.disconnect(entity.id, { manual: false, redraw: false });
+      return;
+    }
+    const nextEndpoint = this._buildProxyWsUrl(entity.props.vnc || {});
+    if (session && session.endpoint !== nextEndpoint) {
+      const wasFocused = this.focusedId === entity.id;
+      const wasInteractive = Boolean(session.rfb && !session.rfb.viewOnly);
+      this.disconnect(entity.id, { manual: false, redraw: false });
+      this.connect(entity, { interactive: wasFocused && wasInteractive });
+    } else {
+      this._failedUntil.delete(entity.id);
     }
   }
 
@@ -326,7 +382,8 @@ export class VncDisplayController {
           dist <= CONNECT_DISTANCE &&
           inFrustum &&
           !this.sessions.has(ws.id) &&
-          !this._manualBlocks?.has(ws.id)
+          !this._manualBlocks?.has(ws.id) &&
+          (this._failedUntil.get(ws.id) || 0) <= now
       )
       .sort((a, b) => a.dist - b.dist);
 
