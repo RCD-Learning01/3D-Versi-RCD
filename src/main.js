@@ -155,8 +155,34 @@ const vncController = new VncDisplayController({
 const remotePlayers = new Map(); // playerId -> RemotePlayer
 let pcLocks = {}; // entityId -> { playerId, playerName }
 let rubikOwnerId = null;
+/* AI GEN - When player A is currently holding a rubik
+When another player (take player B) is snatching the rubik
+The snatching player will be unable to move and the rubik's behavior is weird
+Ensure smoothness between individuals rubik wielding alterization
+
+PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+let rubikHoldState = 'WORLD';
+let rubikEpoch = 0;
+let rubikClaimSeq = 0;
+let pendingRubikClaim = null;
+let wasRubikMoving = false;
 const voicePillEl = document.getElementById('voice-pill');
 let voiceManager = null;
+
+/* AI GEN - When player A is currently holding a rubik
+When another player (take player B) is snatching the rubik
+The snatching player will be unable to move and the rubik's behavior is weird
+Ensure smoothness between individuals rubik wielding alterization
+
+PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+function isRubikHeldByOther() {
+  return Boolean(
+    network?.connected &&
+      rubikOwnerId &&
+      rubikOwnerId !== network.playerId &&
+      rubikHoldState === 'HELD'
+  );
+}
 
 function isWorkstationLockedByOther(entityId) {
   const lock = pcLocks[entityId];
@@ -192,7 +218,17 @@ const network = new NetworkManager({
       for (const rp of remotePlayers.values()) rp.dispose();
       remotePlayers.clear();
       pcLocks = {};
+      /* AI FIX - When player A is currently holding a rubik
+      When another player (take player B) is snatching the rubik
+      The snatching player will be unable to move and the rubik's behavior is weird
+      Ensure smoothness between individuals rubik wielding alterization
+
+      PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
       rubikOwnerId = null;
+      rubikHoldState = 'WORLD';
+      rubikEpoch = 0;
+      pendingRubikClaim = null;
+      wasRubikMoving = false;
       rubik.setRemoteControlled(false);
       voiceManager?.onDisconnect();
       chatOverlay.appendSystem('Terputus dari server — beralih ke mode offline');
@@ -255,10 +291,15 @@ if (loadSource === 'localStorage') {
   showToast('World dimuat dari penyimpanan lokal');
 }
 
+/* AI FIX - When player A is currently holding a rubik
+When another player (take player B) is snatching the rubik
+The snatching player will be unable to move and the rubik's behavior is weird
+Ensure smoothness between individuals rubik wielding alterization
+
+PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
 rubik.onLayerMove = ({ axis, slice, dir }) => {
-  if (network.connected) {
-    rubikOwnerId = network.playerId;
-    network.sendRubikAction('layer', { axis, slice, dir });
+  if (network.connected && rubik.holdState === 'HELD' && !rubik.remoteControlled) {
+    network.sendRubikAction('layer', { axis, slice, dir, epoch: rubikEpoch });
   }
 };
 
@@ -327,6 +368,22 @@ let dragState = {
   hitNormal: null,
   triggeredLayerMove: false,
 };
+
+/* AI GEN - When player A is currently holding a rubik
+When another player (take player B) is snatching the rubik
+The snatching player will be unable to move and the rubik's behavior is weird
+Ensure smoothness between individuals rubik wielding alterization
+
+PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+function releaseLocalRubikHold({ exitPlayMode = true } = {}) {
+  dragState.active = false;
+  dragState.hitObject = null;
+  dragState.hitNormal = null;
+  wasRubikMoving = false;
+  if (exitPlayMode && input.mode === INPUT_MODES.RUBIK_PLAY) {
+    input.setMode(INPUT_MODES.EXPLORE);
+  }
+}
 
 function standUpFromSeat() {
   if (!sittingEntityId) return;
@@ -434,36 +491,75 @@ function getHoveredEntity(maxDist = 8.0) {
   return null;
 }
 
+/* AI MOD - When player A is currently holding a rubik
+When another player (take player B) is snatching the rubik
+The snatching player will be unable to move and the rubik's behavior is weird
+Ensure smoothness between individuals rubik wielding alterization
+
+PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
 function triggerScramble() {
-  if (rubik.remoteControlled) {
-    rubik.setRemoteControlled(false);
+  if (isRubikHeldByOther()) {
+    const holderName = remotePlayers.get(rubikOwnerId)?.name || 'player lain';
+    showToast(`Rubik sedang dipegang oleh ${holderName}`, true);
+    return;
   }
   const seq = rubik.scramble(18);
   const timerDev = entityManager.getPrimaryTimerDevice();
   if (timerDev) timerDev.setScramble(seq);
   if (network.connected) {
-    rubikOwnerId = network.playerId;
-    network.claimRubik();
-    network.sendRubikAction('scramble', { seq });
+    network.sendRubikAction('scramble', { seq, epoch: rubikEpoch });
   }
   showToast('Rubik di-scramble & timer siap!');
 }
 
 function triggerResetRubik() {
-  if (rubik.remoteControlled) {
-    rubik.setRemoteControlled(false);
+  if (isRubikHeldByOther()) {
+    const holderName = remotePlayers.get(rubikOwnerId)?.name || 'player lain';
+    showToast(`Rubik sedang dipegang oleh ${holderName}`, true);
+    return;
   }
   rubik.resetSolved();
   const timerDev = entityManager.getPrimaryTimerDevice();
   if (timerDev) timerDev.resetToIdle();
   if (network.connected) {
-    rubikOwnerId = network.playerId;
-    network.claimRubik();
-    network.sendRubikAction('reset');
+    network.sendRubikAction('reset', { epoch: rubikEpoch });
   }
   showToast('Rubik di-reset');
 }
 
+/* AI GEN - When player A is currently holding a rubik
+When another player (take player B) is snatching the rubik
+The snatching player will be unable to move and the rubik's behavior is weird
+Ensure smoothness between individuals rubik wielding alterization
+
+PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+function pickUpRubik() {
+  if (rubik.holdState === 'HELD') return;
+  const wasRemoteHeld = isRubikHeldByOther();
+  const prevHolderName = wasRemoteHeld
+    ? remotePlayers.get(rubikOwnerId)?.name || 'player lain'
+    : null;
+  rubik.pickUp();
+  if (network.connected) {
+    rubikClaimSeq += 1;
+    pendingRubikClaim = { seq: rubikClaimSeq };
+    rubikOwnerId = network.playerId;
+    rubikHoldState = 'HELD';
+    network.claimRubik('HELD', rubikClaimSeq);
+  }
+  input.setMode(INPUT_MODES.RUBIK_PLAY);
+  if (controls.isLocked) controls.unlock();
+  if (wasRemoteHeld) {
+    showToast(`Rubik diambil dari ${prevHolderName} • [Tab] Jalan`);
+  }
+}
+
+/* AI MOD - When player A is currently holding a rubik
+When another player (take player B) is snatching the rubik
+The snatching player will be unable to move and the rubik's behavior is weird
+Ensure smoothness between individuals rubik wielding alterization
+
+PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
 function placeHeldRubik() {
   if (rubik.holdState !== 'HELD') return;
   raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
@@ -497,9 +593,10 @@ function placeHeldRubik() {
     rubik.placeAt(dropPoint, new THREE.Vector3(0, 1, 0));
   }
 
-  input.setMode(INPUT_MODES.EXPLORE);
-  if (network.connected) {
-    network.sendRubikPose(rubik.root.position, rubik.root.quaternion, 'WORLD', true);
+  releaseLocalRubikHold({ exitPlayMode: true });
+  rubikHoldState = 'WORLD';
+  if (network.connected && rubikOwnerId === network.playerId && !pendingRubikClaim) {
+    network.sendRubikPose(rubik.root.position, rubik.root.quaternion, 'WORLD', true, rubikEpoch);
   }
   entityManager.saveToLocalStorage(rubik);
 }
@@ -510,11 +607,19 @@ function throwHeldRubik() {
   camera.getWorldDirection(forward);
   const origin = camera.position.clone().addScaledVector(forward, 0.55);
   rubik.throwFrom(origin, forward, 10.5);
+  releaseLocalRubikHold({ exitPlayMode: true });
+  rubikHoldState = 'WORLD';
   if (network.connected) {
-    rubikOwnerId = network.playerId;
-    network.claimRubik();
+    if (rubikOwnerId === network.playerId && !pendingRubikClaim) {
+      network.sendRubikPose(rubik.root.position, rubik.root.quaternion, 'WORLD', true, rubikEpoch);
+    } else {
+      rubikClaimSeq += 1;
+      pendingRubikClaim = { seq: rubikClaimSeq };
+      rubikOwnerId = network.playerId;
+      network.claimRubik('WORLD', rubikClaimSeq);
+    }
+    wasRubikMoving = true;
   }
-  input.setMode(INPUT_MODES.EXPLORE);
 }
 
 function handleInteract() {
@@ -575,17 +680,14 @@ function handleInteract() {
     return;
   }
 
+  /* AI MOD - When player A is currently holding a rubik
+  When another player (take player B) is snatching the rubik
+  The snatching player will be unable to move and the rubik's behavior is weird
+  Ensure smoothness between individuals rubik wielding alterization
+
+  PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
   if (hitType === 'rubik') {
-    if (rubik.remoteControlled) {
-      rubik.setRemoteControlled(false);
-    }
-    rubik.pickUp();
-    if (network.connected) {
-      rubikOwnerId = network.playerId;
-      network.claimRubik();
-    }
-    input.setMode(INPUT_MODES.RUBIK_PLAY);
-    if (controls.isLocked) controls.unlock();
+    pickUpRubik();
   }
 }
 
@@ -605,11 +707,21 @@ function handleNetworkMessage(msg) {
         standUpFromSeat();
         if (drivingEntityId) exitVehicle({ save: false });
         if (focusedWorkstation) exitPcFocus({ restoreCamera: true });
+        releaseLocalRubikHold({ exitPlayMode: true });
         entityManager.loadSnapshot(msg.worldState, rubik);
       }
 
       pcLocks = msg.locks || {};
+      /* AI FIX - When player A is currently holding a rubik
+      When another player (take player B) is snatching the rubik
+      The snatching player will be unable to move and the rubik's behavior is weird
+      Ensure smoothness between individuals rubik wielding alterization
+
+      PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+      pendingRubikClaim = null;
       rubikOwnerId = msg.rubikOwnerId || null;
+      rubikHoldState = msg.rubikHoldState || 'WORLD';
+      rubikEpoch = typeof msg.rubikEpoch === 'number' ? msg.rubikEpoch : 0;
       rubik.setRemoteControlled(Boolean(rubikOwnerId && rubikOwnerId !== network.playerId));
 
       chatOverlay.setHistory(msg.chatHistory || []);
@@ -721,10 +833,24 @@ function handleNetworkMessage(msg) {
       standUpFromSeat();
       if (drivingEntityId) exitVehicle({ save: false });
       if (focusedWorkstation) exitPcFocus({ restoreCamera: true });
+      /* AI FIX - When player A is currently holding a rubik
+      When another player (take player B) is snatching the rubik
+      The snatching player will be unable to move and the rubik's behavior is weird
+      Ensure smoothness between individuals rubik wielding alterization
+
+      PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+      releaseLocalRubikHold({ exitPlayMode: true });
+      pendingRubikClaim = null;
+      rubikOwnerId = msg.rubikOwnerId || null;
+      rubikHoldState = msg.rubikHoldState || 'WORLD';
+      if (typeof msg.rubikEpoch === 'number') {
+        rubikEpoch = msg.rubikEpoch;
+      }
       for (const ws of entityManager.getWorkstations()) {
         vncController.onEntityRemoved(ws.id);
       }
       entityManager.loadSnapshot(msg.worldState, rubik);
+      rubik.setRemoteControlled(Boolean(rubikOwnerId && rubikOwnerId !== network.playerId));
       showToast('World disinkronkan dari server');
       break;
     }
@@ -745,22 +871,78 @@ function handleNetworkMessage(msg) {
       break;
     }
 
+    /* AI MOD - When player A is currently holding a rubik
+    When another player (take player B) is snatching the rubik
+    The snatching player will be unable to move and the rubik's behavior is weird
+    Ensure smoothness between individuals rubik wielding alterization
+
+    PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
     case 'rubik:owner': {
-      rubikOwnerId = msg.ownerId || null;
-      const isRemote = Boolean(rubikOwnerId && rubikOwnerId !== network.playerId);
-      if (isRemote && rubik.holdState === 'HELD') {
-        if (input.mode === INPUT_MODES.RUBIK_PLAY) {
-          input.setMode(INPUT_MODES.EXPLORE);
+      const incomingEpoch = typeof msg.epoch === 'number' ? msg.epoch : null;
+      if (incomingEpoch !== null && incomingEpoch < rubikEpoch) break;
+
+      if (pendingRubikClaim) {
+        if (msg.claimedBy === network.playerId && msg.claimSeq === pendingRubikClaim.seq) {
+          pendingRubikClaim = null;
+          if (incomingEpoch !== null) rubikEpoch = incomingEpoch;
+          rubikOwnerId = msg.ownerId || null;
+          rubikHoldState = rubik.holdState === 'HELD' ? 'HELD' : (msg.holdState || 'WORLD');
+          rubik.setRemoteControlled(false);
+          network.sendRubikPose(
+            rubik.root.position,
+            rubik.root.quaternion,
+            rubik.holdState,
+            true,
+            rubikEpoch
+          );
+          if (rubik.holdState === 'HELD') {
+            wasRubikMoving = true;
+          }
+        } else if (incomingEpoch !== null) {
+          rubikEpoch = Math.max(rubikEpoch, incomingEpoch);
         }
+        break;
       }
-      rubik.setRemoteControlled(isRemote);
+
+      if (incomingEpoch !== null) rubikEpoch = incomingEpoch;
+      rubikOwnerId = msg.ownerId || null;
+      rubikHoldState = msg.holdState || 'WORLD';
+      const isRemote = Boolean(rubikOwnerId && rubikOwnerId !== network.playerId);
+      if (isRemote) {
+        const wasHeldLocally = rubik.holdState === 'HELD';
+        releaseLocalRubikHold({ exitPlayMode: true });
+        rubik.setRemoteControlled(true);
+        if (wasHeldLocally) {
+          const takerName =
+            msg.ownerName || remotePlayers.get(rubikOwnerId)?.name || 'player lain';
+          showToast(`Rubik diambil oleh ${takerName}`);
+        }
+      } else {
+        rubik.setRemoteControlled(false);
+      }
       break;
     }
 
     case 'rubik:pose': {
       if (msg.ownerId === network.playerId) break;
-      rubikOwnerId = msg.ownerId;
-      if (!rubik.remoteControlled) rubik.setRemoteControlled(true);
+      if (pendingRubikClaim) break;
+      const incomingEpoch = typeof msg.epoch === 'number' ? msg.epoch : null;
+      if (incomingEpoch !== null && incomingEpoch < rubikEpoch) break;
+      if (rubikOwnerId && msg.ownerId !== rubikOwnerId) {
+        if (incomingEpoch === null || incomingEpoch <= rubikEpoch) break;
+        rubikEpoch = incomingEpoch;
+        rubikOwnerId = msg.ownerId;
+      } else {
+        if (incomingEpoch !== null) rubikEpoch = incomingEpoch;
+        if (!rubikOwnerId) rubikOwnerId = msg.ownerId;
+      }
+      rubikHoldState = msg.holdState === 'HELD' ? 'HELD' : 'WORLD';
+      if (rubik.holdState === 'HELD' || input.mode === INPUT_MODES.RUBIK_PLAY) {
+        releaseLocalRubikHold({ exitPlayMode: true });
+      }
+      if (!rubik.remoteControlled) {
+        rubik.setRemoteControlled(true);
+      }
       rubik.applyRemotePose(msg.position, msg.quaternion);
       break;
     }
@@ -954,7 +1136,17 @@ const buildPanel = new BuildPanel({
 // --- Input Listeners ---
 input.bind({
   isIntroActive: () => openingIntro.isActive,
+  /* AI FIX - When player A is currently holding a rubik
+  When another player (take player B) is snatching the rubik
+  The snatching player will be unable to move and the rubik's behavior is weird
+  Ensure smoothness between individuals rubik wielding alterization
+
+  PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
   onTab: (mode) => {
+    if (mode === INPUT_MODES.RUBIK_PLAY && rubik.holdState !== 'HELD') {
+      releaseLocalRubikHold({ exitPlayMode: true });
+      return;
+    }
     if (rubik.holdState !== 'HELD') return;
     if (mode === INPUT_MODES.RUBIK_PLAY) {
       input.setMode(INPUT_MODES.EXPLORE);
@@ -998,11 +1190,17 @@ input.bind({
     if (sittingEntityId) standUpFromSeat();
   },
   onInteract: handleInteract,
+  /* AI FIX - When player A is currently holding a rubik
+  When another player (take player B) is snatching the rubik
+  The snatching player will be unable to move and the rubik's behavior is weird
+  Ensure smoothness between individuals rubik wielding alterization
+
+  PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
   onRubikNotation: (notation) => {
+    if (rubik.holdState !== 'HELD' || rubik.remoteControlled) return;
     rubik.enqueueNotation(notation);
     if (network.connected) {
-      rubikOwnerId = network.playerId;
-      network.sendRubikAction('notation', { notation });
+      network.sendRubikAction('notation', { notation, epoch: rubikEpoch });
     }
   },
   onScramble: triggerScramble,
@@ -1206,16 +1404,14 @@ window.addEventListener('mousedown', (e) => {
   if (!controls.isLocked) {
     raycaster.setFromCamera(mouseNDC, camera);
     const rubikHits = raycaster.intersectObjects(rubik.pickables, false);
+    /* AI MOD - When player A is currently holding a rubik
+    When another player (take player B) is snatching the rubik
+    The snatching player will be unable to move and the rubik's behavior is weird
+    Ensure smoothness between individuals rubik wielding alterization
+
+    PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
     if (rubikHits.length > 0 && rubikHits[0].distance < 3.6 && rubik.holdState === 'WORLD') {
-      if (rubik.remoteControlled) {
-        rubik.setRemoteControlled(false);
-      }
-      rubik.pickUp();
-      if (network.connected) {
-        rubikOwnerId = network.playerId;
-        network.claimRubik();
-      }
-      input.setMode(INPUT_MODES.RUBIK_PLAY);
+      pickUpRubik();
       return;
     }
     lockPointer();
@@ -1451,7 +1647,18 @@ function updateHUD() {
 
     if (type === 'rubik' && rubik.holdState === 'WORLD') {
       /* AIMOD - lalu perbaiki teks buat klik object kan harus pakai keyboard huruf E kecuali mau diubah konsepnya pakai click */
-      hud.setPrompt('[Klik / E] Pegang & Mainkan Rubik', true);
+      /* AI MOD - When player A is currently holding a rubik
+      When another player (take player B) is snatching the rubik
+      The snatching player will be unable to move and the rubik's behavior is weird
+      Ensure smoothness between individuals rubik wielding alterization
+
+      PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+      if (isRubikHeldByOther()) {
+        const holderName = remotePlayers.get(rubikOwnerId)?.name || 'Player lain';
+        hud.setPrompt(`[Klik / E] Rebut Rubik dari ${holderName}`, true);
+      } else {
+        hud.setPrompt('[Klik / E] Pegang & Mainkan Rubik', true);
+      }
     } else if (entity && entity.getPrompt) {
       const p = entity.getPrompt(type);
       hud.setPrompt(p, Boolean(p));
@@ -1485,12 +1692,21 @@ function updateHUD() {
 // --- Main Animation Loop ---
 const clock = new THREE.Clock();
 const camDir = new THREE.Vector3();
-let wasRubikMoving = false;
 
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
+
+  /* AI FIX - When player A is currently holding a rubik
+  When another player (take player B) is snatching the rubik
+  The snatching player will be unable to move and the rubik's behavior is weird
+  Ensure smoothness between individuals rubik wielding alterization
+
+  PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+  if (input.mode === INPUT_MODES.RUBIK_PLAY && rubik.holdState !== 'HELD') {
+    releaseLocalRubikHold({ exitPlayMode: true });
+  }
 
   updatePlayerMovement(dt);
   /* AIGEN - Buatkan implementasi kamera orbit untuk kendaraan */
@@ -1555,16 +1771,34 @@ function animate() {
 
   if (network.connected) {
     network.sendPlayerPose(camera.position, yaw, pitch, sittingEntityId);
-    if (rubikOwnerId === network.playerId && !rubik.remoteControlled) {
+    /* AI FIX - When player A is currently holding a rubik
+    When another player (take player B) is snatching the rubik
+    The snatching player will be unable to move and the rubik's behavior is weird
+    Ensure smoothness between individuals rubik wielding alterization
+
+    PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+    if (rubikOwnerId === network.playerId && !pendingRubikClaim && !rubik.remoteControlled) {
       const isMoving =
         rubik.holdState === 'HELD' ||
         rubik.body.velocity.lengthSquared() > 0.002 ||
         rubik.body.angularVelocity.lengthSquared() > 0.002;
       if (isMoving) {
-        network.sendRubikPose(rubik.root.position, rubik.root.quaternion, rubik.holdState);
+        network.sendRubikPose(
+          rubik.root.position,
+          rubik.root.quaternion,
+          rubik.holdState,
+          false,
+          rubikEpoch
+        );
         wasRubikMoving = true;
       } else if (wasRubikMoving) {
-        network.sendRubikPose(rubik.root.position, rubik.root.quaternion, rubik.holdState, true);
+        network.sendRubikPose(
+          rubik.root.position,
+          rubik.root.quaternion,
+          rubik.holdState,
+          true,
+          rubikEpoch
+        );
         wasRubikMoving = false;
       }
     }

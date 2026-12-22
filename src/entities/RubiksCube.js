@@ -173,7 +173,14 @@ export class RubiksCube {
   /**
    * Picks up the cube into the player's hands.
    */
+  /* AI FIX - When player A is currently holding a rubik
+  When another player (take player B) is snatching the rubik
+  The snatching player will be unable to move and the rubik's behavior is weird
+  Ensure smoothness between individuals rubik wielding alterization
+
+  PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
   pickUp() {
+    this.remoteControlled = false;
     this.holdState = 'HELD';
     this.body.type = CANNON.Body.KINEMATIC;
     this.body.collisionResponse = false;
@@ -211,12 +218,27 @@ export class RubiksCube {
 
     this.root.position.copy(pos);
     this.root.quaternion.copy(flatQuat);
+    /* AI FIX - When player A is currently holding a rubik
+    When another player (take player B) is snatching the rubik
+    The snatching player will be unable to move and the rubik's behavior is weird
+    Ensure smoothness between individuals rubik wielding alterization
+
+    PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+    this._remoteTargetPos.copy(pos);
+    this._remoteTargetQuat.copy(flatQuat);
   }
 
   /**
    * Throws the cube forward with physics impulse and spin.
    */
+  /* AI FIX - When player A is currently holding a rubik
+  When another player (take player B) is snatching the rubik
+  The snatching player will be unable to move and the rubik's behavior is weird
+  Ensure smoothness between individuals rubik wielding alterization
+
+  PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
   throwFrom(originPos, forwardDir, power = 10.5) {
+    this.remoteControlled = false;
     this.holdState = 'WORLD';
     this.body.type = CANNON.Body.DYNAMIC;
     this.body.mass = 0.35;
@@ -231,6 +253,9 @@ export class RubiksCube {
       this.root.quaternion.z,
       this.root.quaternion.w
     );
+    this.root.position.copy(originPos);
+    this._remoteTargetPos.copy(originPos);
+    this._remoteTargetQuat.copy(this.root.quaternion);
 
     this.body.velocity.set(
       forwardDir.x * power,
@@ -314,10 +339,18 @@ export class RubiksCube {
    * Switches local physics body between KINEMATIC (when another player owns the cube)
    * and DYNAMIC (when released back to the world).
    */
+  /* AI FIX - When player A is currently holding a rubik
+  When another player (take player B) is snatching the rubik
+  The snatching player will be unable to move and the rubik's behavior is weird
+  Ensure smoothness between individuals rubik wielding alterization
+
+  PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
   setRemoteControlled(isRemote) {
     this.remoteControlled = Boolean(isRemote);
     if (this.remoteControlled) {
       this.holdState = 'WORLD';
+      this._remoteTargetPos.copy(this.root.position);
+      this._remoteTargetQuat.copy(this.root.quaternion);
       this.body.type = CANNON.Body.KINEMATIC;
       this.body.collisionResponse = false;
       this.body.velocity.setZero();

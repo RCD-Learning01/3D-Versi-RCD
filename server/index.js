@@ -49,6 +49,14 @@ export async function createAppServer({ port = SERVER_PORT, storeOptions = {} } 
   const pcLocks = new Map(); // entityId -> playerId
   const chatHistory = [];
   let rubikOwnerId = null;
+  /* AI GEN - When player A is currently holding a rubik
+  When another player (take player B) is snatching the rubik
+  The snatching player will be unable to move and the rubik's behavior is weird
+  Ensure smoothness between individuals rubik wielding alterization
+
+  PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+  let rubikHoldState = 'WORLD';
+  let rubikEpoch = 0;
   let playerSeq = 1;
 
   function broadcast(payload, excludeId = null) {
@@ -233,6 +241,12 @@ export async function createAppServer({ port = SERVER_PORT, storeOptions = {} } 
     clients.set(playerId, { ws, player });
 
     // Send authoritative initial state to newly joined player
+    /* AI MOD - When player A is currently holding a rubik
+    When another player (take player B) is snatching the rubik
+    The snatching player will be unable to move and the rubik's behavior is weird
+    Ensure smoothness between individuals rubik wielding alterization
+
+    PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
     sendJson(ws, {
       type: 'welcome',
       playerId,
@@ -241,6 +255,8 @@ export async function createAppServer({ port = SERVER_PORT, storeOptions = {} } 
       players: serializePlayers(),
       locks: serializeLocks(),
       rubikOwnerId,
+      rubikHoldState,
+      rubikEpoch,
       chatHistory,
     });
 
@@ -404,8 +420,24 @@ export async function createAppServer({ port = SERVER_PORT, storeOptions = {} } 
           );
 
           worldState = sanitizeWorldState(incoming);
+          /* AI FIX - When player A is currently holding a rubik
+          When another player (take player B) is snatching the rubik
+          The snatching player will be unable to move and the rubik's behavior is weird
+          Ensure smoothness between individuals rubik wielding alterization
+
+          PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+          rubikOwnerId = null;
+          rubikHoldState = 'WORLD';
+          rubikEpoch += 1;
           await worldStore.flush(worldState).catch(() => {});
-          broadcast({ type: 'world:snapshot', worldState, by: playerId });
+          broadcast({
+            type: 'world:snapshot',
+            worldState,
+            rubikOwnerId,
+            rubikHoldState,
+            rubikEpoch,
+            by: playerId,
+          });
           break;
         }
 
@@ -415,7 +447,23 @@ export async function createAppServer({ port = SERVER_PORT, storeOptions = {} } 
             'world-reset'
           );
           worldState = await worldStore.resetToDefault(worldState);
-          broadcast({ type: 'world:snapshot', worldState, by: playerId });
+          /* AI FIX - When player A is currently holding a rubik
+          When another player (take player B) is snatching the rubik
+          The snatching player will be unable to move and the rubik's behavior is weird
+          Ensure smoothness between individuals rubik wielding alterization
+
+          PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
+          rubikOwnerId = null;
+          rubikHoldState = 'WORLD';
+          rubikEpoch += 1;
+          broadcast({
+            type: 'world:snapshot',
+            worldState,
+            rubikOwnerId,
+            rubikHoldState,
+            rubikEpoch,
+            by: playerId,
+          });
           break;
         }
 
@@ -451,15 +499,46 @@ export async function createAppServer({ port = SERVER_PORT, storeOptions = {} } 
           break;
         }
 
+        /* AI MOD - When player A is currently holding a rubik
+        When another player (take player B) is snatching the rubik
+        The snatching player will be unable to move and the rubik's behavior is weird
+        Ensure smoothness between individuals rubik wielding alterization
+
+        PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
         case 'rubik:claim': {
           rubikOwnerId = playerId;
-          broadcast({ type: 'rubik:owner', ownerId: rubikOwnerId });
+          rubikHoldState = msg.holdState === 'WORLD' ? 'WORLD' : 'HELD';
+          rubikEpoch += 1;
+          broadcast({
+            type: 'rubik:owner',
+            ownerId: rubikOwnerId,
+            ownerName: player.name,
+            holdState: rubikHoldState,
+            epoch: rubikEpoch,
+            claimedBy: playerId,
+            claimSeq: Number.isInteger(msg.claimSeq) ? msg.claimSeq : null,
+          });
           break;
         }
 
         case 'rubik:pose': {
-          if (!rubikOwnerId) rubikOwnerId = playerId;
+          if (!rubikOwnerId) {
+            rubikOwnerId = playerId;
+            rubikHoldState = msg.holdState === 'HELD' ? 'HELD' : 'WORLD';
+            rubikEpoch += 1;
+            broadcast({
+              type: 'rubik:owner',
+              ownerId: rubikOwnerId,
+              ownerName: player.name,
+              holdState: rubikHoldState,
+              epoch: rubikEpoch,
+              claimedBy: playerId,
+              claimSeq: null,
+            });
+          }
           if (rubikOwnerId !== playerId) break;
+          if (typeof msg.epoch === 'number' && msg.epoch !== rubikEpoch) break;
+          rubikHoldState = msg.holdState === 'HELD' ? 'HELD' : 'WORLD';
           if (Array.isArray(msg.position) && msg.position.length === 3) {
             worldState.rubik = {
               position: msg.position.map((v) => Number(v) || 0),
@@ -468,7 +547,7 @@ export async function createAppServer({ port = SERVER_PORT, storeOptions = {} } 
                   ? msg.quaternion.map((v) => Number(v) || 0)
                   : [0, 0, 0, 1],
             };
-            if (msg.holdState === 'WORLD') {
+            if (rubikHoldState === 'WORLD') {
               worldStore.scheduleSave(worldState);
             }
           }
@@ -476,21 +555,38 @@ export async function createAppServer({ port = SERVER_PORT, storeOptions = {} } 
             {
               type: 'rubik:pose',
               ownerId: playerId,
+              epoch: rubikEpoch,
               position: msg.position,
               quaternion: msg.quaternion,
-              holdState: msg.holdState || 'WORLD',
+              holdState: rubikHoldState,
             },
             playerId
           );
           break;
         }
 
+        /* AI FIX - When player A is currently holding a rubik
+        When another player (take player B) is snatching the rubik
+        The snatching player will be unable to move and the rubik's behavior is weird
+        Ensure smoothness between individuals rubik wielding alterization
+
+        PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
         case 'rubik:action': {
-          rubikOwnerId = playerId;
+          if (rubikHoldState === 'HELD' && rubikOwnerId && rubikOwnerId !== playerId) {
+            break;
+          }
+          if (
+            typeof msg.epoch === 'number' &&
+            rubikOwnerId === playerId &&
+            msg.epoch !== rubikEpoch
+          ) {
+            break;
+          }
           broadcast(
             {
               type: 'rubik:action',
               ownerId: playerId,
+              epoch: rubikEpoch,
               action: msg.action,
               notation: msg.notation,
               axis: msg.axis,
@@ -551,9 +647,25 @@ export async function createAppServer({ port = SERVER_PORT, storeOptions = {} } 
         broadcast({ type: 'pc:locks', locks: serializeLocks() });
       }
 
+      /* AI FIX - When player A is currently holding a rubik
+      When another player (take player B) is snatching the rubik
+      The snatching player will be unable to move and the rubik's behavior is weird
+      Ensure smoothness between individuals rubik wielding alterization
+
+      PS: Allow snatching with clean ownership transfer - Player B smoothly takes the Rubik from Player A, Player A cleanly drops back to Explore mode with a toast notification, and race conditions are prevented via server epoch + state invariants. */
       if (rubikOwnerId === playerId) {
         rubikOwnerId = null;
-        broadcast({ type: 'rubik:owner', ownerId: null });
+        rubikHoldState = 'WORLD';
+        rubikEpoch += 1;
+        broadcast({
+          type: 'rubik:owner',
+          ownerId: null,
+          ownerName: null,
+          holdState: 'WORLD',
+          epoch: rubikEpoch,
+          claimedBy: null,
+          claimSeq: null,
+        });
       }
 
       broadcast({ type: 'player:leave', playerId });
