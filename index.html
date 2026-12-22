@@ -110,7 +110,16 @@ untuk model hp victus gamingnya sudah saya masukkan di folder yaa. -->
     </div>
 
     <!-- Workstation PC_FOCUS Top Bar -->
+    <!-- AIGEN - itu cara nge-hide dan un-hide HUD opsi koneksi setelah berhasil tersambung (atau sebelum tersambung juga kayaknya perlu fitur Hide dan Unhide HUD opsi koneksinya sih) ke VNC gimana? emang belum ada kah? soalnya jujur aja itu agak ngalangin si HUD opsi koneksinya, saat komputer sedang di focused. kalo memang belum ada fiturnya, bisa langsung di-implementasikan aja -->
     <div id="vnc-config-bar" class="vnc-config-bar hidden">
+      <div id="vnc-collapsed-pill" class="vnc-collapsed-pill">
+        <span id="vnc-mini-dot" class="vnc-mini-dot"></span>
+        <span id="vnc-mini-summary" class="vnc-mini-summary">Opsi PC</span>
+        <button id="vnc-show-bar-btn" class="vnc-btn vnc-btn-compact" type="button" title="Tampilkan opsi koneksi">
+          ▼ Opsi
+        </button>
+      </div>
+
       <div class="vnc-bar-group">
         <button id="vnc-mode-cstimer" class="vnc-btn active" type="button">csTimer</button>
         <button id="vnc-mode-vnc" class="vnc-btn" type="button">VNC</button>
@@ -137,6 +146,7 @@ untuk model hp victus gamingnya sudah saya masukkan di folder yaa. -->
       <div class="vnc-bar-group">
         <button id="vnc-move-btn" class="vnc-btn" type="button">Move</button>
         <button id="vnc-remove-btn" class="vnc-btn danger" type="button">Remove</button>
+        <button id="vnc-hide-bar-btn" class="vnc-btn" type="button" title="Sembunyikan panel opsi">▲ Hide</button>
         <button id="vnc-exit-btn" class="vnc-btn" type="button">Esc • Keluar</button>
       </div>
     </div>

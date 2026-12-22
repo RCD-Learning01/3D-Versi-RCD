@@ -12,6 +12,9 @@ export class VncConfigBar {
     this.entity = null;
     this.presets = [];
     this.isOpen = false;
+    // AIGEN - itu cara nge-hide dan un-hide HUD opsi koneksi setelah berhasil tersambung (atau sebelum tersambung juga kayaknya perlu fitur Hide dan Unhide HUD opsi koneksinya sih) ke VNC gimana? emang belum ada kah? soalnya jujur aja itu agak ngalangin si HUD opsi koneksinya, saat komputer sedang di focused. kalo memang belum ada fiturnya, bisa langsung di-implementasikan aja
+    this.isCollapsed = false;
+    this._lastStatus = 'disconnected';
 
     this._bindElements();
     this._fetchPresets();
@@ -39,6 +42,11 @@ export class VncConfigBar {
     this.moveBtn = document.getElementById('vnc-move-btn');
     this.removeBtn = document.getElementById('vnc-remove-btn');
     this.exitBtn = document.getElementById('vnc-exit-btn');
+    // AIGEN - itu cara nge-hide dan un-hide HUD opsi koneksi setelah berhasil tersambung (atau sebelum tersambung juga kayaknya perlu fitur Hide dan Unhide HUD opsi koneksinya sih) ke VNC gimana? emang belum ada kah? soalnya jujur aja itu agak ngalangin si HUD opsi koneksinya, saat komputer sedang di focused. kalo memang belum ada fiturnya, bisa langsung di-implementasikan aja
+    this.hideBarBtn = document.getElementById('vnc-hide-bar-btn');
+    this.showBarBtn = document.getElementById('vnc-show-bar-btn');
+    this.miniDot = document.getElementById('vnc-mini-dot');
+    this.miniSummary = document.getElementById('vnc-mini-summary');
 
     this.modeCsBtn?.addEventListener('click', () => this._switchMode('cstimer'));
     this.modeVncBtn?.addEventListener('click', () => this._switchMode('vnc'));
@@ -90,6 +98,9 @@ export class VncConfigBar {
     this.moveBtn?.addEventListener('click', () => this.callbacks.onMove?.(this.entity));
     this.removeBtn?.addEventListener('click', () => this.callbacks.onRemove?.(this.entity));
     this.exitBtn?.addEventListener('click', () => this.callbacks.onExit?.());
+    // AIGEN - itu cara nge-hide dan un-hide HUD opsi koneksi setelah berhasil tersambung (atau sebelum tersambung juga kayaknya perlu fitur Hide dan Unhide HUD opsi koneksinya sih) ke VNC gimana? emang belum ada kah? soalnya jujur aja itu agak ngalangin si HUD opsi koneksinya, saat komputer sedang di focused. kalo memang belum ada fiturnya, bisa langsung di-implementasikan aja
+    this.hideBarBtn?.addEventListener('click', () => this.setCollapsed(true));
+    this.showBarBtn?.addEventListener('click', () => this.setCollapsed(false));
   }
 
   async _fetchPresets() {
@@ -131,6 +142,36 @@ export class VncConfigBar {
     this.callbacks.onConfigChanged?.(this.entity);
   }
 
+  // AIGEN - itu cara nge-hide dan un-hide HUD opsi koneksi setelah berhasil tersambung (atau sebelum tersambung juga kayaknya perlu fitur Hide dan Unhide HUD opsi koneksinya sih) ke VNC gimana? emang belum ada kah? soalnya jujur aja itu agak ngalangin si HUD opsi koneksinya, saat komputer sedang di focused. kalo memang belum ada fiturnya, bisa langsung di-implementasikan aja
+  setCollapsed(collapsed) {
+    this.isCollapsed = Boolean(collapsed);
+    this.el?.classList.toggle('collapsed', this.isCollapsed);
+    this._updateCollapsedSummary();
+  }
+
+  _updateCollapsedSummary(status = this._lastStatus) {
+    if (!this.entity) return;
+    const isVnc = this.entity.props.mode === 'vnc';
+    const statusMap = {
+      connected: ['Connected', '#4ade80'],
+      connecting: ['Connecting...', '#facc15'],
+      auth_required: ['Password?', '#facc15'],
+      auth_failed: ['Auth Failed', '#f87171'],
+      error: ['Offline/Blocked', '#f87171'],
+      disconnected: ['Disconnected', '#94a3b8'],
+    };
+    const [statusLabel, dotColor] = isVnc
+      ? statusMap[status] || statusMap.disconnected
+      : ['csTimer', '#38bdf8'];
+    const name = this.entity.props.label || 'PC';
+    if (this.miniDot) {
+      this.miniDot.style.backgroundColor = dotColor;
+    }
+    if (this.miniSummary) {
+      this.miniSummary.textContent = `${name} • ${statusLabel}`;
+    }
+  }
+
   open(entity, savedPassword = '') {
     if (!this.el || !entity) return;
     this.entity = entity;
@@ -143,6 +184,9 @@ export class VncConfigBar {
     if (this.passInput) this.passInput.value = savedPassword || '';
     this._renderPresetOptions();
     this._renderState();
+    // AIGEN - itu cara nge-hide dan un-hide HUD opsi koneksi setelah berhasil tersambung (atau sebelum tersambung juga kayaknya perlu fitur Hide dan Unhide HUD opsi koneksinya sih) ke VNC gimana? emang belum ada kah? soalnya jujur aja itu agak ngalangin si HUD opsi koneksinya, saat komputer sedang di focused. kalo memang belum ada fiturnya, bisa langsung di-implementasikan aja
+    const status = this.callbacks.getStatus?.(entity.id) || 'disconnected';
+    this.setCollapsed(entity.props.mode === 'vnc' && status === 'connected');
     if (this.presets.length === 0) {
       this._fetchPresets();
     }
@@ -153,11 +197,23 @@ export class VncConfigBar {
     this.isOpen = false;
     this.entity = null;
     this.el.classList.add('hidden');
+    // AIGEN - itu cara nge-hide dan un-hide HUD opsi koneksi setelah berhasil tersambung (atau sebelum tersambung juga kayaknya perlu fitur Hide dan Unhide HUD opsi koneksinya sih) ke VNC gimana? emang belum ada kah? soalnya jujur aja itu agak ngalangin si HUD opsi koneksinya, saat komputer sedang di focused. kalo memang belum ada fiturnya, bisa langsung di-implementasikan aja
+    this.setCollapsed(false);
   }
 
   updateStatus(entityId, status) {
     if (!this.isOpen || !this.entity || this.entity.id !== entityId) return;
+    // AIGEN - itu cara nge-hide dan un-hide HUD opsi koneksi setelah berhasil tersambung (atau sebelum tersambung juga kayaknya perlu fitur Hide dan Unhide HUD opsi koneksinya sih) ke VNC gimana? emang belum ada kah? soalnya jujur aja itu agak ngalangin si HUD opsi koneksinya, saat komputer sedang di focused. kalo memang belum ada fiturnya, bisa langsung di-implementasikan aja
+    const prevStatus = this._lastStatus;
     this._applyStatusBadge(status);
+    if (status === 'connected' && prevStatus !== 'connected') {
+      this.setCollapsed(true);
+    } else if (
+      (status === 'auth_required' || status === 'auth_failed' || status === 'error') &&
+      this.isCollapsed
+    ) {
+      this.setCollapsed(false);
+    }
   }
 
   setLockInfo(lockInfo, myPlayerId) {
@@ -185,6 +241,9 @@ export class VncConfigBar {
     this.statusBadge.textContent = text;
     this.statusBadge.style.color = color;
     this.connectBtn.textContent = btnLabel;
+    // AIGEN - itu cara nge-hide dan un-hide HUD opsi koneksi setelah berhasil tersambung (atau sebelum tersambung juga kayaknya perlu fitur Hide dan Unhide HUD opsi koneksinya sih) ke VNC gimana? emang belum ada kah? soalnya jujur aja itu agak ngalangin si HUD opsi koneksinya, saat komputer sedang di focused. kalo memang belum ada fiturnya, bisa langsung di-implementasikan aja
+    this._lastStatus = status;
+    this._updateCollapsedSummary(status);
   }
 
   _renderState() {

@@ -480,6 +480,56 @@ body {
   display: none;
 }
 
+/* AIGEN - itu cara nge-hide dan un-hide HUD opsi koneksi setelah berhasil tersambung (atau sebelum tersambung juga kayaknya perlu fitur Hide dan Unhide HUD opsi koneksinya sih) ke VNC gimana? emang belum ada kah? soalnya jujur aja itu agak ngalangin si HUD opsi koneksinya, saat komputer sedang di focused. kalo memang belum ada fiturnya, bisa langsung di-implementasikan aja */
+.vnc-collapsed-pill {
+  display: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.vnc-config-bar.collapsed {
+  top: 8px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  border-color: rgba(148, 163, 184, 0.24);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.vnc-config-bar.collapsed .vnc-bar-group {
+  display: none;
+}
+
+.vnc-config-bar.collapsed .vnc-collapsed-pill {
+  display: flex;
+}
+
+.vnc-mini-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #94a3b8;
+  flex-shrink: 0;
+}
+
+.vnc-mini-summary {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.vnc-btn-compact {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+.vnc-config-bar.collapsed ~ .vnc-focus-stage {
+  top: 46px;
+  height: min(85vh, 760px);
+}
+
 .vnc-bar-group {
   display: flex;
   align-items: center;
